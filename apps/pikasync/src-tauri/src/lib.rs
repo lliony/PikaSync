@@ -36,7 +36,7 @@ async fn with_desktop<T: Send + 'static>(
                 path.app_config_dir()?,
                 path.app_data_dir()?,
                 path.download_dir()?,
-                pikafolio_sync::addresses(),
+                pikasync::addresses(),
             )?);
         }
         work(client.as_mut().ok_or_else(|| anyhow!("服务尚未初始化"))?)

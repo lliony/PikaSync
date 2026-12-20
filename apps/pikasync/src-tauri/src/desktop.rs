@@ -1,6 +1,6 @@
 use crate::preflight::{List, shares};
 use anyhow::{Context, Result, bail, ensure};
-use pikafolio_sync::{Service, ServiceOptions, addresses, checked_directory};
+use pikasync::{Service, ServiceOptions, addresses, checked_directory};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
@@ -25,7 +25,7 @@ fn hostname() -> String {
         .output()
         .map(|out| String::from_utf8_lossy(&out.stdout).into_owned())
         .unwrap_or_default();
-    ServiceOptions::lan_drop(name).device_name
+    ServiceOptions::pikasync(name).device_name
 }
 
 fn validate_dir(path: &Path) -> Result<()> {
@@ -43,7 +43,7 @@ impl Config {
             Ok(data) => {
                 let mut saved: Self = serde_json::from_slice(&data)
                     .with_context(|| format!("配置损坏，请检查 {}", file.display()))?;
-                saved.device_name = ServiceOptions::lan_drop(&saved.device_name).device_name;
+                saved.device_name = ServiceOptions::pikasync(&saved.device_name).device_name;
                 Ok(saved)
             }
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(Self {
@@ -142,7 +142,7 @@ impl Desktop {
                 name.chars().any(|c| !c.is_control() && !c.is_whitespace()),
                 "请输入设备名"
             );
-            next.device_name = ServiceOptions::lan_drop(name).device_name;
+            next.device_name = ServiceOptions::pikasync(name).device_name;
         }
         if let Some(ip) = ip {
             ensure!(
@@ -203,7 +203,7 @@ impl Desktop {
                 Some(dir.clone()),
                 self.db.clone(),
                 shares,
-                ServiceOptions::lan_drop(&self.config.device_name),
+                ServiceOptions::pikasync(&self.config.device_name),
                 |_| {},
             ))
             .context("快传服务启动失败，请检查网络后刷新网卡")
@@ -282,10 +282,17 @@ impl Desktop {
         ensure!(self.revision == revision, "清单已更新，请重新选择");
         match destination {
             Destination::Phone => {
-                if let Some(service) = &self.service
-                    && list.items.len() != self.phone.items.len()
-                {
-                    service.set_shares(shares(&list.items)?)?;
+                if let Some(service) = &self.service {
+                    let shared: Vec<_> = self
+                        .phone
+                        .items
+                        .iter()
+                        .map(|item| item.name.as_str())
+                        .collect();
+                    let next: Vec<_> = list.items.iter().map(|item| item.name.as_str()).collect();
+                    if shared != next {
+                        service.set_shares(shares(&list.items)?)?;
+                    }
                 }
                 self.phone = list;
             }
@@ -453,7 +460,7 @@ mod tests {
             Some(target.clone()),
             root.path().join("db"),
             vec![],
-            ServiceOptions::lan_drop("receiver"),
+            ServiceOptions::pikasync("receiver"),
             |_| {},
         )
         .await?;

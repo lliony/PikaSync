@@ -6,7 +6,7 @@
   <string>PikaSync 需要通过本地网络发现设备并在你确认后传输文件。</string>
   <key>NSBonjourServices</key>
   <array>
-    <string>_pikadrop._tcp</string>
+    <string>_pikasync._tcp</string>
   </array>
   <key>NSDownloadsFolderUsageDescription</key>
   <string>PikaSync 默认将收到的文件保存到下载目录中的 PikaSync 文件夹。</string>

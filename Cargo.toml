@@ -1,5 +1,5 @@
 [workspace]
-members=["crates/pikafolio-sync"]
+members=["crates/pikasync"]
 resolver="2"
 
 [profile.test.package.sha2]

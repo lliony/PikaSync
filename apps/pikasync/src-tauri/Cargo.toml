@@ -1,5 +1,5 @@
 [package]
-name = "pikadrop"
+name = "pikasync-app"
 version = "0.1.1"
 edition = "2024"
 publish = false
@@ -14,7 +14,7 @@ custom-protocol = ["tauri/custom-protocol"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-pikafolio-sync = { path = "../../../crates/pikafolio-sync" }
+pikasync = { path = "../../../crates/pikasync" }
 anyhow = "1"
 icu_normalizer = { version = "2", default-features = false, features = ["compiled_data"] }
 serde = { version = "1", features = ["derive"] }

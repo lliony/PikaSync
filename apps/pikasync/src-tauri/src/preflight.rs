@@ -1,6 +1,6 @@
 use anyhow::{Context, Result};
 use icu_normalizer::ComposingNormalizer;
-use pikafolio_sync::{MAX_SIZE, Share, Source, checked_directory, is_plain, valid_segment};
+use pikasync::{MAX_SIZE, Share, Source, checked_directory, is_plain, valid_segment};
 use serde::Serialize;
 use std::{
     collections::{BTreeMap, HashSet},

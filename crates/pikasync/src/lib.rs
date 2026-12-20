@@ -106,7 +106,7 @@ fn clean(name: &str, fallback: &str) -> String {
 }
 
 impl ServiceOptions {
-    pub fn lan_drop(device_name: impl AsRef<str>) -> Self {
+    pub fn pikasync(device_name: impl AsRef<str>) -> Self {
         Self {
             policy: FilePolicy::AnyFile,
             device_name: clean(device_name.as_ref(), "PikaSync"),
@@ -115,7 +115,7 @@ impl ServiceOptions {
             dedup: false,
             preferred_port: Some(53317),
             pin_pairing: true,
-            mdns_service: "_pikadrop._tcp.local.",
+            mdns_service: "_pikasync._tcp.local.",
         }
     }
     fn validate(&self) -> Result<()> {

@@ -3070,27 +3070,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "pikadrop"
-version = "0.1.1"
-dependencies = [
- "anyhow",
- "icu_normalizer",
- "pikafolio-sync",
- "reqwest",
- "serde",
- "serde_json",
- "tauri",
- "tauri-build",
- "tauri-plugin-dialog",
- "tauri-plugin-opener",
- "tauri-plugin-process",
- "tauri-plugin-updater",
- "tempfile",
- "tokio",
-]
-
-[[package]]
-name = "pikafolio-sync"
+name = "pikasync"
 version = "0.1.0"
 dependencies = [
  "anyhow",
@@ -3119,6 +3099,26 @@ dependencies = [
  "uuid",
  "walkdir",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "pikasync-app"
+version = "0.1.1"
+dependencies = [
+ "anyhow",
+ "icu_normalizer",
+ "pikasync",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tauri",
+ "tauri-build",
+ "tauri-plugin-dialog",
+ "tauri-plugin-opener",
+ "tauri-plugin-process",
+ "tauri-plugin-updater",
+ "tempfile",
+ "tokio",
 ]
 
 [[package]]

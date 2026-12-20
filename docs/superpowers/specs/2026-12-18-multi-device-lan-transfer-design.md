@@ -2,7 +2,7 @@
 
 ## 1. 意图与背景
 
-基于当前仓库已有的局域网传输核心（`crates/pikafolio-sync`）与免安装网页端（`mobile-web`），快速构建一个简洁、可靠的多端局域网文件互传工具，覆盖 **Windows、macOS、手机（iOS/Android）与 iPad**，同时提供 **桌面原生客户端（PikaSync）** 和 **全平台 Web / 主屏快捷入口**。
+基于当前仓库已有的局域网传输核心（`crates/pikasync`）与免安装网页端（`mobile-web`），快速构建一个简洁、可靠的多端局域网文件互传工具，覆盖 **Windows、macOS、手机（iOS/Android）与 iPad**，同时提供 **桌面原生客户端（PikaSync）** 和 **全平台 Web / 主屏快捷入口**。
 
 用户明确要求：
 - **不需要蓝牙**，专注局域网（Wi-Fi / 个人热点）直连。
@@ -14,10 +14,10 @@
 ## 2. 目标、非目标与反目标
 
 ### 目标（Goals）
-1. **内核支持任意文件类型且严格向后兼容**：在 `crates/pikafolio-sync` 中提供两个固定配置预设（默认 `MediaOnly` 供主应用 `PikaFolio` 无缝兼容；`lan_drop` 预设启用 `AnyFile` 任意文件模式），保留路径安全校验、SHA-256 分块断点续传、完整性校验与原子落盘。
+1. **内核支持任意文件类型且严格向后兼容**：在 `crates/pikasync` 中提供两个固定配置预设（默认 `MediaOnly` 供主应用 `PikaFolio` 无缝兼容；`pikasync` 预设启用 `AnyFile` 任意文件模式），保留路径安全校验、SHA-256 分块断点续传、完整性校验与原子落盘。
 2. **流畅且安全的一次配对、多次双向互传**：内核支持运行期动态更新共享列表（`set_shares`）、修改接收目录（`set_target`）、断开当前配对并刷新二维码/口令（`disconnect`），同时通过会话代次（epoch）与原子校验防止并发竞态与越权残留。
 3. **升级版全平台 Web（支持扫码与固定地址重连）**：手机、iPad 与未安装客户端的电脑既可扫码免口令连接，也可直接访问局域网地址输入桌面端显示的 6 位数字连接口令配对；支持任意文件选择、拖拽上传、文件大小与类型展示、共享列表自动同步与主屏快捷入口。
-4. **简洁的 Windows / macOS 桌面原生应用（PikaSync）**：基于 Tauri 2 封装 `pikafolio-sync`，单窗口直观交互——自动发现局域网电脑、展示本机二维码/地址/口令/指纹、一键审批或拒绝配对、拖拽分享多文件或文件夹、向另一台电脑 TLS 加密直连发送、查看进度与历史记录并一键打开所选收件目录。
+4. **简洁的 Windows / macOS 桌面原生应用（PikaSync）**：基于 Tauri 2 封装 `pikasync`，单窗口直观交互——自动发现局域网电脑、展示本机二维码/地址/口令/指纹、一键审批或拒绝配对、拖拽分享多文件或文件夹、向另一台电脑 TLS 加密直连发送、查看进度与历史记录并一键打开所选收件目录。
 
 ### 非目标（Non-Goals）
 - 不支持蓝牙发现或蓝牙传输。
@@ -28,10 +28,10 @@
 
 ### 反目标（Anti-Goals）
 - **绝不能破坏现有 `PikaFolio` 主应用集成**：
-  - `crates/pikafolio-sync/Cargo.toml` 版本必须保持 `0.1.0`（主应用固定依赖 `=0.1.0`）。
+  - `crates/pikasync/Cargo.toml` 版本必须保持 `0.1.0`（主应用固定依赖 `=0.1.0`）。
   - `Share` 保持原有三个公开字段（`path`、`name`、`thumb`），不破坏结构体字面量初始化。
-  - 完整保留 `PikaFolio` 依赖的全部公开接口与行为：除原有 `Service::start`、`Service::{address, qr, fingerprint}`、`refresh_qr`、`approve`、`send`、`status` 外，同步纳入并保留主应用 `vendor/pikafolio-sync` 所需的 `Service::add_shares`（按顺序追加共享并在 `MediaOnly` 下同步更新可下载状态）、`/api/v1/status` 的 `count` 字段与 `MediaOnly` 动态刷新能力，确保执行 `scripts/vendor.sh` 不会覆盖或回退主应用能力及 vendor 测试。
-  - `scripts/vendor.sh` 仅复制顶层 `crates/pikafolio-sync/src/*.rs`、`Cargo.toml` 和 `web/index.html`，内核新增的 Web/PWA 资源必须内嵌在顶层 `.rs` 模块中，不得引入外部零散资源文件。
+  - 完整保留 `PikaFolio` 依赖的全部公开接口与行为：除原有 `Service::start`、`Service::{address, qr, fingerprint}`、`refresh_qr`、`approve`、`send`、`status` 外，同步纳入并保留主应用 `vendor/pikasync` 所需的 `Service::add_shares`（按顺序追加共享并在 `MediaOnly` 下同步更新可下载状态）、`/api/v1/status` 的 `count` 字段与 `MediaOnly` 动态刷新能力，确保执行 `scripts/vendor.sh` 不会覆盖或回退主应用能力及 vendor 测试。
+  - `scripts/vendor.sh` 仅复制顶层 `crates/pikasync/src/*.rs`、`Cargo.toml` 和 `web/index.html`，内核新增的 Web/PWA 资源必须内嵌在顶层 `.rs` 模块中，不得引入外部零散资源文件。
   - `MediaOnly` 模式下 `mobile-web` 保留 `发给电脑`、唯一按钮 `发送照片`、`重试发送`、`接收照片`、`下载` 等精确文案，确保 `scripts/browser.py` 全部断言原样通过。
 - **绝不能因放开文件类型而放松路径安全**：路径穿越、符号链接/Windows 重解析点、绝对路径、控制字符、超长字节段、Windows 保留设备名仍必须严格拦截。
 - **绝不能因部分失败或重试导致已交付文件被截断、文件夹漏传或重复落盘**。
@@ -54,8 +54,8 @@
    - 当前开发机为 macOS（Homebrew Rust 1.100，无 `rustup`，Node 26，仅安装 CommandLineTools）。本地可完整编译、运行和验证 Rust 内核、Web 前端及 macOS 原生 Tauri 应用；Windows 打包配置（NSIS/MSI）及跨平台 CI 工作流同步交付，Windows 安装包与实机验证通过 CI / Windows 环境完成。
    - 需在应用说明/文档中提示用户：macOS 首次使用需允许“本地网络”权限，Windows 首次启动需允许防火墙局域网入站，接收目录需位于支持硬链接的本地文件系统（APFS / NTFS / ext4，非 exFAT/FAT32）。
 2. **仓库约定约束**：
-   - `mobile-web` 修改后必须运行 `npm run build` 生成 `crates/pikafolio-sync/web/index.html`，禁止手改嵌入产物。
-   - 在 `README.md` 与 `AGENTS.md` 中明确说明：`crates/pikafolio-sync` 继续作为被 `scripts/vendor.sh` 同步的核心库，而 `apps/pikasync` 是本仓库内独立的桌面应用例外目录。
+   - `mobile-web` 修改后必须运行 `npm run build` 生成 `crates/pikasync/web/index.html`，禁止手改嵌入产物。
+   - 在 `README.md` 与 `AGENTS.md` 中明确说明：`crates/pikasync` 继续作为被 `scripts/vendor.sh` 同步的核心库，而 `apps/pikasync` 是本仓库内独立的桌面应用例外目录。
 3. **安全与传输限额**：
    - 仅绑定用户选择的私有 IPv4 地址（测试允许 loopback）。
    - 网页端走局域网 HTTP，界面明确提示“仅限私人 Wi-Fi 或个人热点”；明文 HTTP 下主屏入口作为独立 Web 快捷方式工作，不依赖 Service Worker。
@@ -75,8 +75,8 @@
 
 ```text
 PikaSync/
-├── Cargo.toml                          # 保持仅包含 crates/pikafolio-sync，确保根目录测试轻快
-├── crates/pikafolio-sync/              # Rust 传输内核（版本保持 0.1.0，严格向后兼容）
+├── Cargo.toml                          # 保持仅包含 crates/pikasync，确保根目录测试轻快
+├── crates/pikasync/              # Rust 传输内核（版本保持 0.1.0，严格向后兼容）
 │   └── src/
 │       ├── lib.rs
 │       ├── storage.rs
@@ -88,7 +88,7 @@ PikaSync/
 │   ├── package.json
 │   ├── index.html
 │   ├── src/                            # 桌面端 UI（Preact + TypeScript + Vite）
-│   └── src-tauri/                      # 独立 Cargo workspace（独立 Cargo.lock），路径依赖 ../../../crates/pikafolio-sync
+│   └── src-tauri/                      # 独立 Cargo workspace（独立 Cargo.lock），路径依赖 ../../../crates/pikasync
 │       ├── Cargo.toml
 │       ├── Cargo.lock
 │       ├── tauri.conf.json
@@ -99,14 +99,14 @@ PikaSync/
 └── .github/workflows/build-desktop.yml # Win / Mac 跨平台构建工作流
 ```
 
-### 5.2 内核扩展（`crates/pikafolio-sync`）
+### 5.2 内核扩展（`crates/pikasync`）
 
 #### 1. 配置预设（`ServiceOptions`）
 仅提供清晰的两个预设（避免零散组合爆炸）：
 - `ServiceOptions::default()`（`MediaOnly` 预设，与现有 `PikaFolio` 行为 100% 一致）：
   - `policy = FilePolicy::MediaOnly`、`device_name = "PikaFolio 电脑"`、`inbox_dir = Some("快传收件箱")`、`date_subdir = true`、`dedup = true`、`preferred_port = None`、`pin_pairing = false`、`mdns_service = "_pikafolio._tcp.local."`。
-- `ServiceOptions::lan_drop(device_name)`（`AnyFile` 预设，供 `apps/pikasync` 使用）：
-  - `policy = FilePolicy::AnyFile`、`device_name = <净化后的设备名>`、`inbox_dir = None`（直接落盘至用户所选接收目录）、`date_subdir = false`、`dedup = false`、`preferred_port = Some(53317)`、`pin_pairing = true`、`mdns_service = "_pikadrop._tcp.local."`。
+- `ServiceOptions::pikasync(device_name)`（`AnyFile` 预设，供 `apps/pikasync` 使用）：
+  - `policy = FilePolicy::AnyFile`、`device_name = <净化后的设备名>`、`inbox_dir = None`（直接落盘至用户所选接收目录）、`date_subdir = false`、`dedup = false`、`preferred_port = Some(53317)`、`pin_pairing = true`、`mdns_service = "_pikasync._tcp.local."`。
 
 新增 `Service::start_with_options(ip, target, db, shares, options, imported)`；保留原 `Service::start(...)` 签名并委托默认预设。若配置了 `inbox_dir`，建服务与建批时对其执行单段安全名校验（禁止 `/`、`..`、控制字符、保留名等）。
 
@@ -155,13 +155,13 @@ PikaSync/
   - **撤销与发布严格互斥**：`Batch::finish()` 的最终 `session_id` 复核与硬链接落盘步骤，与 `disconnect()` 共享同一互斥锁串行化执行——要么发布在断开前完整落盘，要么断开先生效并令发布在创建任何成品前中止，绝不交错。
   - 下载票据绑定 `(session_id, secure, shares_version, key, created_at)`，签发与兑换在同一锁内原子校验；`disconnect()` 立即触发会话取消令牌，中断进行中的文件下载流与 SSE 流；`set_shares()` 递增 `shares_version`、清空旧票据并取消旧下载流。
 - **mDNS 与 TLS 策略核对（兼容旧端 404）**：
-  - `apps/pikasync` 使用 `_pikadrop._tcp.local.`，TXT 附带净化后的 `name`；mDNS 与明文 `/identity` 均仅作展示提示（限制私有 IPv4、非零端口、剔除控制字符且 UTF-8 ≤ 60 字节，异常则回退显示 `ip:port`）。
-  - 电脑直连保留严格的 12 位十六进制证书指纹核对、自签名证书限定信任根与私有/回环 IP 校验；**仅在证书校验通过后的 TLS 通道内**请求 `GET /api/v1/info` 核对对方 `policy`：若返回 `404`（旧版 `pikafolio-sync` 无 `/info` 接口），兼容按 `MediaOnly` 处理；当对方为 `MediaOnly` 且待发清单含非影像文件时，传输前立即中止并提示“对方仅支持接收照片和视频”。
+  - `apps/pikasync` 使用 `_pikasync._tcp.local.`，TXT 附带净化后的 `name`；mDNS 与明文 `/identity` 均仅作展示提示（限制私有 IPv4、非零端口、剔除控制字符且 UTF-8 ≤ 60 字节，异常则回退显示 `ip:port`）。
+  - 电脑直连保留严格的 12 位十六进制证书指纹核对、自签名证书限定信任根与私有/回环 IP 校验；**仅在证书校验通过后的 TLS 通道内**请求 `GET /api/v1/info` 核对对方 `policy`：若返回 `404`（旧版 `pikasync` 无 `/info` 接口），兼容按 `MediaOnly` 处理；当对方为 `MediaOnly` 且待发清单含非影像文件时，传输前立即中止并提示“对方仅支持接收照片和视频”。
 - **公开与增量接口（向后兼容）**：
   - `GET /api/v1/info`：返回 `{ policy, device_name, pin_pairing }`（不含任何口令/密钥）。
   - `GET /api/v1/status`：返回 `{ approved, upload, download, count, policy, shares_version, device_name }`（保留 `count` 供 `MediaOnly` 与 `PikaFolio` 动态刷新，新增字段均向后兼容）。
   - `GET /api/v1/shares/current`：每项通过元数据动态读取 `size` 字段（不改动 `Share` 结构体定义），返回 `[{ id, name, size, thumb }]`。
-  - `GET /manifest.webmanifest`、`GET /icon.svg`、`GET /apple-touch-icon.png`：由 `crates/pikafolio-sync/src/assets.rs` 内嵌提供。
+  - `GET /manifest.webmanifest`、`GET /icon.svg`、`GET /apple-touch-icon.png`：由 `crates/pikasync/src/assets.rs` 内嵌提供。
 
 ### 5.3 升级版全平台 Web（`mobile-web/`）
 
@@ -208,7 +208,7 @@ PikaSync/
 ```
 
 #### 核心交互与安全边界
-1. **开箱即用**：启动自动选取私有 IPv4，默认设备名取主机名，默认接收目录为 `<系统下载目录>/PikaSync`（首次自动创建），立即以 `ServiceOptions::lan_drop` 启动服务；修改的设备名和接收目录持久化到 Tauri 应用配置目录 `config.json`（打开/重建时均校验非符号链接目录）。
+1. **开箱即用**：启动自动选取私有 IPv4，默认设备名取主机名，默认接收目录为 `<系统下载目录>/PikaSync`（首次自动创建），立即以 `ServiceOptions::pikasync` 启动服务；修改的设备名和接收目录持久化到 Tauri 应用配置目录 `config.json`（打开/重建时均校验非符号链接目录）。
 2. **文件/文件夹拖放与全项预检（手机共享区与电脑待发区严格隔离）**：
    - 使用 Tauri 2 原生拖放事件与 `tauri-plugin-dialog` 分别管理“手机/Web 共享列表”与“电脑直连待发列表”，两套列表互不共享数据。
    - 拖入文件夹时递归展开常规文件并保留规范化相对路径，严格禁止跟随符号链接/Windows 重解析点；预检 64 GiB 单文件上限、0 字节空文件、24 层深度、1024 字节总路径、240 UTF-8 字节段名、Windows 保留名、10,000 文件总数上限、读权限及同名相对路径冲突，并按类别向用户报告跳过数量（如“已跳过 1 个空文件、1 个符号链接、1 个超大文件”）。
@@ -220,7 +220,7 @@ PikaSync/
 ## 6. 验证标准
 
 交付前必须执行并确认通过以下验证：
-1. `cd mobile-web && npm run build` 成功生成 `crates/pikafolio-sync/web/index.html`。
+1. `cd mobile-web && npm run build` 成功生成 `crates/pikasync/web/index.html`。
 2. 仓库根目录：
    - `cargo fmt --check`
    - `cargo clippy --all-targets -- -D warnings`
@@ -234,7 +234,7 @@ PikaSync/
    - macOS 本地实际启动桌面应用并确认窗口渲染与内置服务正常工作；
    - 交付 Windows/macOS 打包配置与 GitHub Actions 构建工作流（Windows 实机打包/防火墙验证在 CI 或 Windows 机器执行）。
 5. 主应用集成与规范门禁：
-   - 验证 `scripts/vendor.sh` 仅复制 `crates/pikafolio-sync/{src/*.rs,Cargo.toml,web/index.html}` 且可在 `../PikaFolio`（若存在）兼容编译；
+   - 验证 `scripts/vendor.sh` 仅复制 `crates/pikasync/{src/*.rs,Cargo.toml,web/index.html}` 且可在 `../PikaFolio`（若存在）兼容编译；
    - 如涉及项目治理文档变更，按 `AGENTS.md` 执行标准检查。
 
 ---

@@ -22,6 +22,8 @@ struct Active {
     activity: Instant,
     ready: CancellationToken,
     batch: Option<Arc<Mutex<Batch>>>,
+    // 建批扫描与完成校验期间不算空闲，避免被 600 秒超时误判取消。
+    working: bool,
 }
 
 impl Drop for Active {
@@ -39,7 +41,7 @@ impl Transfers {
         if self
             .active
             .as_ref()
-            .is_some_and(|a| a.activity.elapsed().as_secs() >= 600)
+            .is_some_and(|a| !a.working && a.activity.elapsed().as_secs() >= 600)
         {
             let a = self.active.take().unwrap();
             self.keys
@@ -51,6 +53,14 @@ impl Transfers {
         self.active
             .as_ref()
             .is_some_and(|a| a.session == session && a.id == id)
+    }
+
+    /// 测试辅助：把当前活动批次标为正在校验并回拨活动时间。
+    #[cfg(test)]
+    pub(super) fn force_stale_working(&mut self) {
+        let active = self.active.as_mut().unwrap();
+        active.working = true;
+        active.activity = Instant::now() - Duration::from_secs(601);
     }
 
     fn cancel(&mut self, key: String) -> bool {
@@ -119,11 +129,22 @@ impl Preparing {
     fn install(self, entries: Vec<Entry>) -> Api<Json<Value>> {
         let c = &self.core;
         let _io = c.storage.lock().unwrap_or_else(|e| e.into_inner());
-        if !c.lock().transfers.current(self.session, &self.id) {
-            return Err(conflict());
+        {
+            let mut p = c.lock();
+            let active = p
+                .transfers
+                .active
+                .as_mut()
+                .filter(|a| a.session == self.session && a.id == self.id)
+                .ok_or_else(conflict)?;
+            active.working = true;
         }
         *c.message.lock().unwrap() = "正在检查文件".into();
-        let mut b = Batch::prepare(&self.target, &c.db, entries, &c.options).map_err(invalid)?;
+        let prepared = Batch::prepare(&self.target, &c.db, entries, &c.options);
+        if let Some(active) = c.lock().transfers.active.as_mut() {
+            active.working = false;
+        }
+        let mut b = prepared.map_err(invalid)?;
         b.id.clone_from(&self.id);
         let response = serde_json::to_value(&b).map_err(bad)?;
         let mut p = c.lock();
@@ -134,6 +155,7 @@ impl Preparing {
         *c.progress.lock().unwrap() = (b.received, b.files.iter().map(|s| s.entry.size).sum());
         active.activity = Instant::now();
         active.batch = Some(Arc::new(Mutex::new(b)));
+        active.working = false;
         active.ready.cancel();
         *c.message.lock().unwrap() = "等待传输".into();
         Ok(Json(response))
@@ -188,6 +210,7 @@ fn reserve(w: &Web, h: &HeaderMap, key: &str, fingerprint: [u8; 32]) -> Api<Crea
         activity: Instant::now(),
         ready: CancellationToken::new(),
         batch: None,
+        working: true,
     });
     p.transfers.paths = None;
     Ok(Creation::Start(Preparing {
@@ -297,20 +320,42 @@ pub(super) async fn complete(
             (p.session_id, active(&p, &id)?)
         };
         let mut b = batch.lock().unwrap();
+        {
+            let p = w.auth(&h, true)?;
+            if let Some(count) = p.transfers.completed.get(&id) {
+                return Ok(Json(*count));
+            }
+        }
         *c.message.lock().unwrap() = "正在校验".into();
-        let mut p = b
-            .finish_with(|| {
-                let p = c.lock();
-                ensure!(
-                    p.session_id == session && p.transfers.current(session, &id),
-                    "传输已取消"
-                );
-                Ok(p)
-            })
-            .map_err(|e| {
+        {
+            let mut p = c.lock();
+            let active = p.transfers.active.as_mut().ok_or_else(conflict)?;
+            if active.session != session || active.id != id {
+                return Err((StatusCode::CONFLICT, "传输已取消".into()));
+            }
+            active.working = true;
+        }
+        let finished = b.finish_with(|| {
+            let p = c.lock();
+            ensure!(
+                p.session_id == session && p.transfers.current(session, &id),
+                "传输已取消"
+            );
+            Ok(p)
+        });
+        let mut p = match finished {
+            Ok(mut p) => {
+                p.transfers.active.as_mut().unwrap().working = false;
+                p
+            }
+            Err(e) => {
+                if let Some(active) = c.lock().transfers.active.as_mut() {
+                    active.working = false;
+                }
                 c.record(e.to_string());
-                invalid(e)
-            })?;
+                return Err(invalid(e));
+            }
+        };
         let paths = b.paths.clone();
         let count = paths.len();
         let a = p.transfers.active.take().unwrap();
@@ -385,6 +430,7 @@ fn expired_preparation_releases_waiters_and_preserves_manifest() {
             activity: Instant::now() - Duration::from_secs(601),
             ready: ready.clone(),
             batch: None,
+            working: false,
         }),
         ..Default::default()
     };

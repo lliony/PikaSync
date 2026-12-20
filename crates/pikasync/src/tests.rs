@@ -474,7 +474,7 @@ fn any_batch(dir: &std::path::Path, entries: Vec<Entry>) -> Result<Batch> {
         dir,
         &dir.join("sync.db"),
         entries,
-        &ServiceOptions::lan_drop("test"),
+        &ServiceOptions::pikasync("test"),
     )
 }
 
@@ -703,7 +703,7 @@ async fn drop_service(root: &std::path::Path, shares: Vec<Share>) -> Service {
         Some(root.into()),
         root.join("db"),
         shares,
-        ServiceOptions::lan_drop("电脑\n测试"),
+        ServiceOptions::pikasync("电脑\n测试"),
         |_| {},
     )
     .await
@@ -743,9 +743,9 @@ async fn connect(s: &Service, c: &Client) -> String {
 async fn port_fallback_private_info_and_assets() {
     let dir = tempfile::tempdir().unwrap();
     let occupied = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
-    let mut o = ServiceOptions::lan_drop("test");
+    let mut o = ServiceOptions::pikasync("test");
     assert_eq!(o.preferred_port, Some(53317));
-    assert_eq!(o.mdns_service, "_pikadrop._tcp.local.");
+    assert_eq!(o.mdns_service, "_pikasync._tcp.local.");
     o.preferred_port = Some(occupied.local_addr().unwrap().port());
     o.inbox_dir = Some("..".into());
     let start = |opts| {
@@ -1433,4 +1433,58 @@ async fn receiving_only_never_grants_any_file_download() {
             .status(),
         403
     );
+}
+
+#[tokio::test]
+async fn slow_verification_is_not_expired_and_complete_is_idempotent() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = drop_service(dir.path(), vec![]).await;
+    let c = http_client();
+    let token = connect(&s, &c).await;
+    let url = format!("{}/transfers", api(&s));
+    let plan: Value = c
+        .post(&url)
+        .bearer_auth(&token)
+        .header("X-Batch-Key", "slow")
+        .json(&[entry("Makefile", b"data")])
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let batch = format!("{url}/{}", plan["id"].as_str().unwrap());
+    c.put(format!(
+        "{batch}/files/{}/chunks/0",
+        plan["files"][0]["id"].as_str().unwrap()
+    ))
+    .bearer_auth(&token)
+    .body("data")
+    .send()
+    .await
+    .unwrap()
+    .error_for_status()
+    .unwrap();
+    // 模拟校验超过 600 秒：working 期间状态轮询不得把活动批次判为过期。
+    s.core.lock().transfers.force_stale_working();
+    assert_eq!(s.status()["sending"], false);
+    assert!(s.core.lock().transfers.busy());
+    let done = tokio::spawn(
+        c.post(format!("{batch}/complete"))
+            .bearer_auth(&token)
+            .send(),
+    );
+    let nomutex_sleep = || async { tokio::time::sleep(Duration::from_millis(50)).await };
+    nomutex_sleep().await;
+    let second = c
+        .post(format!("{batch}/complete"))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap();
+    let first = done.await.unwrap().unwrap();
+    assert_eq!(first.status(), 200);
+    assert_eq!(second.status(), 200);
+    assert_eq!(first.text().await.unwrap(), second.text().await.unwrap());
+    assert_eq!(fs::read(dir.path().join("Makefile")).unwrap(), b"data");
 }
