@@ -34,12 +34,16 @@ class HttpError extends Error {
   }
 }
 
+type Preview = { blob: Blob; tag: string };
+const originals = new Map<string, Preview>();
+
 async function request(
   path: string,
   method = 'GET',
   data?: unknown,
   signal?: AbortSignal,
   key?: string,
+  cached?: Preview,
 ) {
   const binary = data instanceof Blob;
   const r = await fetch('/api/v1' + path, {
@@ -50,11 +54,16 @@ async function request(
         : signal,
     headers: {
       ...(token ? { Authorization: 'Bearer ' + token } : {}),
+      ...(cached ? { 'If-None-Match': cached.tag } : {}),
       ...(key ? { 'X-Batch-Key': key } : {}),
       ...(binary ? {} : { 'Content-Type': 'application/json' }),
     },
     body: binary ? data : JSON.stringify(data),
   });
+  if (cached && r.status === 304)
+    return new Response(cached.blob, {
+      headers: { 'Content-Length': String(cached.blob.size) },
+    });
   if (!r.ok)
     throw new HttpError(
       r.status,
@@ -88,7 +97,11 @@ type Item = { name: string; id: string; thumb: boolean; size: number };
 const resource = (item: Item, kind = 'original') =>
   '/shares/current/files/' + item.id + '/' + kind;
 
-function Photo({ item, report }: { item: Item; report: (e: unknown) => void }) {
+function Photo({ item, report, onDemand }: {
+  item: Item;
+  report: (e: unknown) => void;
+  onDemand: boolean;
+}) {
   const [src, setSrc] = useState(''),
     [full, setFull] = useState('');
   const dialog = useRef<HTMLDialogElement>(null),
@@ -101,8 +114,8 @@ function Photo({ item, report }: { item: Item; report: (e: unknown) => void }) {
   const preview = useRef<AbortController | null>(null);
 
   useEffect(() => {
+    if (!item.thumb && (onDemand || !image || item.size > 8 * MiB)) return;
     const controller = new AbortController();
-    let url = '';
     const observer = new IntersectionObserver((entries) => {
       if (entries.some((e) => e.isIntersecting)) {
         observer.disconnect();
@@ -112,25 +125,30 @@ function Photo({ item, report }: { item: Item; report: (e: unknown) => void }) {
           undefined,
           controller.signal,
         )
-          .then((r) => r.blob())
-          .then((b) => {
-            if (!controller.signal.aborted)
-              setSrc((url = URL.createObjectURL(b)));
+          .then(async (r) => {
+            const blob = await r.blob();
+            if (controller.signal.aborted) return;
+            const tag = r.headers.get('etag');
+            if (!item.thumb && tag && blob.size === item.size)
+              originals.set(item.id, { blob, tag });
+            setSrc(URL.createObjectURL(blob));
           })
           .catch((e) => {
             if (e instanceof HttpError && e.status === 403) report(e);
           });
       }
     });
-    if (button.current && (item.thumb || (image && item.size <= 8 * MiB)))
-      observer.observe(button.current);
+    if (button.current) observer.observe(button.current);
     return () => {
       controller.abort();
-      preview.current?.abort();
       observer.disconnect();
-      URL.revokeObjectURL(url);
     };
+  }, [item.id, onDemand]);
+  useEffect(() => () => {
+    preview.current?.abort();
+    originals.delete(item.id);
   }, [item.id]);
+  useEffect(() => () => URL.revokeObjectURL(src), [src]);
   useEffect(() => () => URL.revokeObjectURL(full), [full]);
 
   async function open() {
@@ -143,10 +161,15 @@ function Photo({ item, report }: { item: Item; report: (e: unknown) => void }) {
     const controller = new AbortController();
     preview.current = controller;
     try {
-      const blob = await (
-        await request(resource(item), 'GET', undefined, controller.signal)
-      ).blob();
-      if (!controller.signal.aborted) setFull(URL.createObjectURL(blob));
+      const response = await request(resource(item), 'GET', undefined, controller.signal);
+      const blob = await response.blob();
+      if (controller.signal.aborted) return;
+      if (item.thumb) setFull(URL.createObjectURL(blob));
+      else {
+        const tag = response.headers.get('etag');
+        if (tag && blob.size === item.size) originals.set(item.id, { blob, tag });
+        setSrc(URL.createObjectURL(blob));
+      }
     } catch (e) {
       if (!controller.signal.aborted) {
         dialog.current?.close();
@@ -165,7 +188,10 @@ function Photo({ item, report }: { item: Item; report: (e: unknown) => void }) {
         {src ? (
           <img src={src} alt={item.name} />
         ) : (
-          <span class="badge">{ext?.slice(0, 8).toUpperCase() || '文件'}</span>
+          <span class="badge">
+            {ext?.slice(0, 8).toUpperCase() || '文件'}
+            {onDemand && image && item.size <= 16 * MiB && <small>点按预览</small>}
+          </span>
         )}
       </button>
       <dialog
@@ -185,6 +211,8 @@ function Photo({ item, report }: { item: Item; report: (e: unknown) => void }) {
     </>
   );
 }
+
+const zipLimit = 128 * MiB;
 
 function zipNames(items: Item[]) {
   const used = new Set<string>();
@@ -220,7 +248,27 @@ function save(blob: Blob, name: string) {
   a.href = URL.createObjectURL(blob);
   a.download = name;
   a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+  holdSave(a.href, blob.size);
+  return a.href;
+}
+
+// 浏览器可能延迟确认，切换页面或开始下一次下载时仍需保留待保存的链接。
+const pendingSaves = new Map<string, number>();
+function releaseSave(url: string) {
+  URL.revokeObjectURL(url);
+  pendingSaves.delete(url);
+}
+
+function holdSave(url: string, size: number) {
+  pendingSaves.set(url, size);
+  let total = 0;
+  for (const bytes of pendingSaves.values()) total += bytes;
+  for (const [old, bytes] of pendingSaves) {
+    if (total <= 96 * MiB || old === url) break;
+    releaseSave(old);
+    total -= bytes;
+  }
+  setTimeout(() => releaseSave(url), 60000);
 }
 
 function App() {
@@ -237,7 +285,18 @@ function App() {
     [failed, setFailed] = useState(false),
     [progress, setProgress] = useState(0);
   const abort = useRef<AbortController | null>(null);
+  const [requests, setRequests] = useState<Record<string, '待核对' | '未发起'>>({});
+  const [saved, setSaved] = useState<{ url: string; name: string }>();
+  useEffect(() => {
+    if (!saved) return;
+    const timer = setTimeout(() => setSaved(undefined), 60000);
+    return () => clearTimeout(timer);
+  }, [saved]);
+  useEffect(() => setSaved(undefined), [items, send]);
   const selectedIds = new Set(selected);
+  const chosen = items.filter((item) => selectedIds.has(item.id));
+  const multiple = chosen.length > 1;
+  const zipTooLarge = chosen.reduce((sum, item) => sum + item.size, 0) > zipLimit;
   const listing = useRef<AbortController | null>(null);
   const statusId = useRef(0);
   const any = (access || info)?.policy === 'any';
@@ -257,6 +316,9 @@ function App() {
       if (controller.signal.aborted) return false;
       const ids = new Set(list.map((s) => s.id));
       select((old) => old.filter((id) => ids.has(id)));
+      setRequests((old) => Object.fromEntries(
+        Object.entries(old).filter(([id]) => ids.has(id)),
+      ));
       setItems(list);
     } catch (e) {
       if (!controller.signal.aborted)
@@ -292,11 +354,13 @@ function App() {
     abort.current = null;
     listing.current?.abort();
     sessionStorage.removeItem('batchKey');
+    for (const url of pendingSaves.keys()) releaseSave(url);
     setSession('');
     setAccess(undefined);
     setPlan(undefined);
     setFiles([]);
     setItems([]);
+    setRequests({});
     select([]);
     setBusy(false);
     setFailed(false);
@@ -596,7 +660,7 @@ function App() {
     });
   }
 
-  async function downloadOne(item: Item, signal: AbortSignal) {
+  async function downloadPath(item: Item, signal: AbortSignal) {
     const tag = await json(
       '/shares/current/ticket/' + item.id,
       'POST',
@@ -604,57 +668,108 @@ function App() {
       signal,
     );
     signal.throwIfAborted();
-    const a = document.createElement('a');
-    a.href = '/api/v1/download/' + tag;
-    a.download = item.name.split('/').pop()!;
-    a.click();
+    return '/download/' + tag;
   }
 
-  async function downloadEach(group: Item[], signal: AbortSignal) {
-    for (const [i, item] of group.entries()) {
-      signal.throwIfAborted();
-      msg(`正在逐个接收 ${i + 1} / ${group.length} · ${item.name}`);
-      await downloadOne(item, signal);
-      setProgress((i + 1) / group.length);
-      if (i + 1 < group.length) {
-        await sleep(300);
+  async function downloadZip() {
+    if (!multiple || zipTooLarge || busy) return;
+    await run(async (signal) => {
+      setSaved(undefined);
+      const names = zipNames(chosen);
+      const data: Record<string, Uint8Array> = Object.create(null);
+      try {
+        for (const [i, item] of chosen.entries()) {
+          msg(`正在接收 ${i + 1} / ${chosen.length} · ${item.name}`);
+          const path = await downloadPath(item, signal);
+          const response = await request(
+            path, 'GET', undefined, signal, undefined, originals.get(item.id),
+          );
+          if (Number(response.headers.get('content-length')) !== item.size)
+            throw Error('文件大小已变化');
+          const bytes = new Uint8Array(await response.arrayBuffer());
+          signal.throwIfAborted();
+          if (bytes.length !== item.size) throw Error('文件不完整');
+          data[names[i]] = bytes;
+          setProgress((i + 1) / chosen.length);
+        }
+        msg('正在生成 ZIP…');
+        await sleep(0);
         signal.throwIfAborted();
+        const blob = new Blob([zipSync(data, { level: 0 }).slice().buffer], {
+          type: 'application/zip',
+        });
+        const name = any ? 'PikaSync.zip' : 'PikaFolio.zip';
+        setSaved({ url: save(blob, name), name });
+        msg('已请求下载 ZIP，请在下载目录核对并解压');
+      } catch (e) {
+        signal.throwIfAborted();
+        if (e instanceof HttpError && e.status === 403) void refresh();
+        throw Error('打包失败，请重试或减少选择。原文件不会自动逐个下载。');
+      }
+    });
+  }
+
+  async function downloadOne(item: Item, signal: AbortSignal, single = false) {
+    const path = await downloadPath(item, signal);
+    const name = item.name.split('/').pop()!;
+    // 手机下载器可能再次请求一次性链接。小文件在页面内取完，保存时无需重用链接。
+    if (item.size <= 16 * MiB) {
+      try {
+        const response = await request(
+          path, 'GET', undefined, signal, undefined, originals.get(item.id),
+        );
+        const blob = await response.blob();
+        signal.throwIfAborted();
+        if (blob.size !== item.size) throw Error('文件不完整，请重新下载');
+        const url = save(blob, name);
+        if (single) setSaved({ url, name });
+        return;
+      } catch (e) {
+        if (e instanceof HttpError && e.status === 403)
+          throw Error('下载链接已失效，请重新下载');
+        if (e instanceof TypeError) throw Error('下载中断，请检查网络后重试');
+        throw e;
       }
     }
-    msg(`已逐个交给浏览器保存（共 ${group.length} 个文件）`);
+    const a = document.createElement('a');
+    a.href = '/api/v1' + path;
+    a.download = name;
+    a.click();
   }
 
   function download(group: Item[]) {
     void run(async (signal) => {
-      if (group.length === 1) {
-        await downloadOne(group[0], signal);
-        msg('已交给浏览器保存');
-        return;
-      }
-      const limit = 128 * MiB;
-      if (group.reduce((n, item) => n + item.size, 0) > limit) {
-        await downloadEach(group, signal);
-        return;
-      }
-      const names = zipNames(group);
-      const data: Record<string, Uint8Array> = Object.create(null);
-      let size = 0;
+      setSaved(undefined);
+      const single = group.length === 1;
+      setRequests((old) => {
+        const next = { ...old };
+        for (const item of group) delete next[item.id];
+        return next;
+      });
+      let missed = 0;
       for (const [i, item] of group.entries()) {
-        msg('正在下载 ' + (i + 1) + ' / ' + group.length);
-        const res = await request(resource(item), 'GET', undefined, signal);
-        size += Number(res.headers.get('content-length'));
-        if (size > limit) {
-          await downloadEach(group, signal);
-          return;
+        signal.throwIfAborted();
+        msg(`正在请求 ${i + 1} / ${group.length} · ${item.name}`);
+        try {
+          await downloadOne(item, signal, single);
+          setRequests((old) => ({ ...old, [item.id]: '待核对' }));
+        } catch (e) {
+          signal.throwIfAborted();
+          setRequests((old) => ({ ...old, [item.id]: '未发起' }));
+          if (single || (e instanceof HttpError && e.status === 403)) throw e;
+          missed++;
         }
-        data[names[i]] = new Uint8Array(await res.arrayBuffer());
-        setProgress((i + 1) / group.length);
+        if (i + 1 < group.length) {
+          setProgress((i + 1) / group.length);
+          await sleep(150);
+        }
       }
-      save(
-        new Blob([zipSync(data, { level: 0 }).slice().buffer]),
-        any ? 'PikaSync.zip' : 'PikaFolio.zip',
-      );
-      msg('已交给浏览器保存');
+      if (missed) {
+        setFailed(true);
+        msg(`${missed} 个下载未发起，请点“补下载”。其余文件请在浏览器中核对`);
+      } else {
+        msg(`已请求下载 ${group.length} 个文件，请在浏览器中核对`);
+      }
     });
   }
 
@@ -672,6 +787,12 @@ function App() {
       </p>
       <section aria-live="polite" class={failed ? 'status error' : 'status'}>
         <strong>{message}</strong>
+        {saved && (
+          <div class="progress-row">
+            <a href={saved.url} download={saved.name}>再次保存</a>
+            <small>{saved.name}</small>
+          </div>
+        )}
         {busy && access && (
           <div class="progress-row">
             <progress value={progress} />
@@ -816,21 +937,21 @@ function App() {
             </section>
           ) : (
             <>
-              <p>
-                {any
-                  ? '多选合计不超过 128 MB 自动打包，超过则自动逐个下载（请允许浏览器多文件下载）。'
-                  : '下载后请按浏览器提示保存到相册。超过 128 MB 将自动逐个下载。'}
+              <p id="download-help">
+                {multiple
+                  ? '浏览器可能逐个要求确认。打包成 ZIP 只发起一次下载，解压后即可获得原文件。'
+                  : any
+                    ? '多选可打包下载。请在下载目录核对文件，缺少哪份就点对应的“补下载”。'
+                    : '请按浏览器提示保存到相册。多选可打包下载。'}
               </p>
               {any && !items.length && <p>等待电脑共享文件</p>}
               <div class="actions">
                 <button
                   class="primary"
                   disabled={busy || !selected.length}
-                  onClick={() =>
-                    download(items.filter((i) => selectedIds.has(i.id)))
-                  }
+                  onClick={() => download(chosen)}
                 >
-                  下载所选 · {selected.length}
+                  {multiple ? '逐个下载' : '下载所选'} · {chosen.length}
                 </button>
                 {items.length > 0 && (
                   <button
@@ -847,10 +968,24 @@ function App() {
                   </button>
                 )}
               </div>
+              {multiple && (
+                <div class="zip-choice">
+                  <button
+                    disabled={busy || zipTooLarge}
+                    aria-describedby={zipTooLarge ? 'zip-limit' : 'download-help'}
+                    onClick={downloadZip}
+                  >
+                    打包下载 ZIP
+                  </button>
+                  {zipTooLarge && (
+                    <small id="zip-limit">所选文件超过 128 MiB，请减少选择或逐个下载。</small>
+                  )}
+                </div>
+              )}
               <div class="grid">
                 {items.map((item) => (
                   <article key={item.id}>
-                    <Photo item={item} report={report} />
+                    <Photo item={item} report={report} onDemand={any} />
                     <label>
                       <input
                         type="checkbox"
@@ -865,13 +1000,20 @@ function App() {
                       />
                       {item.name}
                     </label>
-                    <small class="size">{sizeText(item.size)}</small>
+                    <small class="size">
+                      {sizeText(item.size)}
+                      {requests[item.id] && (
+                        <span class={requests[item.id] === '未发起' ? 'missed' : ''}>
+                          {requests[item.id]}
+                        </span>
+                      )}
+                    </small>
                     <button
                       class="dl"
                       disabled={busy}
                       onClick={() => download([item])}
                     >
-                      下载
+                      {requests[item.id] ? '补下载' : '下载'}
                     </button>
                   </article>
                 ))}

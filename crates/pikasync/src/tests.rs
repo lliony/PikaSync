@@ -1309,14 +1309,14 @@ async fn any_file_browser() {
                 .set_len(129 << 20)
                 .unwrap();
             shared = vec![
-                share(root, "docs/readme.txt", b"hello"),
+                share(root, "docs/提示词.txt", b"hello"),
                 share(root, "src/Makefile", b"test"),
                 large,
             ];
             s.set_shares(shared.clone()).unwrap();
         }
         if fs::remove_file(root.join("replace")).is_ok() {
-            shared[1] = share(root, "src/changed.txt", b"new");
+            shared[1] = share(root, "src/changed.jpg", b"new");
             s.set_shares(shared.clone()).unwrap();
         }
         if fs::remove_file(root.join("disconnect")).is_ok() {

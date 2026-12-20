@@ -81,7 +81,7 @@ def any_file(page):
     page.get_by_text("接收文件", exact=True).click()
     page.get_by_text("等待电脑共享文件").wait_for()
     (root / "publish").touch()
-    page.get_by_text("docs/readme.txt", exact=True).wait_for()
+    page.get_by_text("docs/提示词.txt", exact=True).wait_for()
     page.get_by_text("large.jpg", exact=True).wait_for()
     page.get_by_role("button", name="JPG", exact=True).click()
     page.get_by_text("原图超过 16 MB，请直接下载").wait_for()
@@ -92,35 +92,132 @@ def any_file(page):
         route.continue_()
 
     def stub_download(route):
+        if len(tickets) < 3:
+            return route.continue_()
         route.fulfill(status=200, headers={"content-type": "application/octet-stream"}, body=b"ok")
 
     page.route("**/api/v1/shares/current/ticket/*", count_ticket)
     page.route("**/api/v1/download/*", stub_download)
     page.get_by_role("button", name="全选", exact=True).click()
-    page.get_by_text("下载所选 · 3", exact=True).click()
-    page.get_by_text("已逐个交给浏览器保存（共 3 个文件）").wait_for()
+    pack = page.get_by_role("button", name="打包下载 ZIP")
+    pack.wait_for()
+    assert pack.is_disabled()
+    page.get_by_text("请减少选择或逐个下载", exact=False).wait_for()
+    page.get_by_text("逐个下载 · 3", exact=True).click()
+    page.get_by_text("已请求下载 3 个文件，请在浏览器中核对").wait_for()
     assert len(tickets) == 3 and not original
     page.unroute("**/api/v1/shares/current/ticket/*", count_ticket)
     page.unroute("**/api/v1/download/*", stub_download)
     page.get_by_role("button", name="取消全选", exact=True).click()
-    first = page.locator("article").filter(has_text="docs/readme.txt")
+    first = page.locator("article").filter(has_text="docs/提示词.txt")
     page.route("**/ticket/*", lambda route: route.fulfill(status=403), times=1)
-    first.get_by_text("下载", exact=True).click()
+    first.locator("button.dl").click()
     page.get_by_text("文件列表已更新").wait_for()
     assert page.evaluate("!!sessionStorage.token")
+    page.route("**/api/v1/download/*", lambda route: route.fulfill(status=403), times=1)
+    first.locator("button.dl").click()
+    page.get_by_text("下载链接已失效，请重新下载").wait_for()
     with page.expect_download() as result:
-        first.get_by_text("下载", exact=True).click()
+        first.locator("button.dl").click()
     assert result.value.path().read_bytes() == b"hello"
-    page.get_by_label("docs/readme.txt", exact=True).check()
+    assert result.value.suggested_filename == "提示词.txt"
+    with page.expect_download() as retry:
+        page.get_by_role("link", name="再次保存").click()
+    assert retry.value.path().read_bytes() == b"hello"
+    page.get_by_label("docs/提示词.txt", exact=True).check()
+    assert pack.count() == 0
     page.get_by_label("src/Makefile", exact=True).check()
-    with page.expect_download() as result:
-        page.get_by_text("下载所选 · 2", exact=True).click()
-    with ZipFile(result.value.path()) as archive:
-        assert archive.namelist() == ["docs/readme.txt", "src/Makefile"]
+    downloads = []
+    page.on("download", lambda d: downloads.append(d))
+
+    def delay_next_save():
+        page.evaluate("""() => {
+            const click = HTMLAnchorElement.prototype.click;
+            HTMLAnchorElement.prototype.click = function () {
+                HTMLAnchorElement.prototype.click = click;
+                window.delayedSave = this;
+            };
+        }""")
+
+    def download_pair(second_name, second_bytes):
+        downloads.clear()
+        with page.expect_download(predicate=lambda d: d.suggested_filename == second_name):
+            page.get_by_text("逐个下载 · 2", exact=True).click()
+        page.get_by_text("已请求下载 2 个文件，请在浏览器中核对").wait_for()
+        assert [d.suggested_filename for d in downloads] == ["提示词.txt", second_name]
+        assert [d.path().read_bytes() for d in downloads] == [b"hello", second_bytes]
+
+    page.get_by_text("浏览器可能逐个要求确认", exact=False).wait_for()
+    page.route("**/api/v1/download/*", lambda r: r.fulfill(status=503), times=1)
+    pack.click()
+    page.get_by_text("打包失败，请重试", exact=False).wait_for()
+    assert not downloads
+    with page.expect_download() as zipped:
+        pack.click()
+    assert zipped.value.suggested_filename == "PikaSync.zip"
+    with ZipFile(zipped.value.path()) as archive:
+        assert archive.namelist() == ["docs/提示词.txt", "src/Makefile"]
+        assert archive.read("docs/提示词.txt") == b"hello"
         assert archive.read("src/Makefile") == b"test"
+    assert len(downloads) == 1
+    # 切换页面不能让仍在等待浏览器确认的压缩包失效。
+    delay_next_save()
+    pack.click()
+    page.get_by_role("link", name="再次保存").wait_for()
+    page.get_by_text("发送文件", exact=True).click()
+    page.get_by_role("link", name="再次保存").wait_for(state="detached")
+    with page.expect_download() as delayed_zip:
+        page.evaluate("delayedSave.click()")
+    with ZipFile(delayed_zip.value.path()) as archive:
+        assert archive.read("src/Makefile") == b"test"
+    page.get_by_text("接收文件", exact=True).click()
+    download_pair("Makefile", b"test")
+    # 模拟浏览器暂缓第一个保存请求，用户稍后才确认。
+    delay_next_save()
+    downloads.clear()
+    with page.expect_download() as second:
+        page.get_by_text("逐个下载 · 2", exact=True).click()
+    assert second.value.suggested_filename == "Makefile"
+    assert first.get_by_text("待核对", exact=True).count() == 1
+    with page.expect_download() as delayed:
+        page.evaluate("() => new Promise(resolve => setTimeout(() => { delayedSave.click(); resolve() }, 1800))")
+    assert delayed.value.path().read_bytes() == b"hello"
+    downloads.clear()
+    with page.expect_download() as retry:
+        first.get_by_text("补下载", exact=True).click()
+    assert retry.value.path().read_bytes() == b"hello" and len(downloads) == 1
+    page.route("**/api/v1/download/*", lambda route: route.fulfill(status=503), times=1)
+    with page.expect_download() as remaining:
+        page.get_by_text("逐个下载 · 2", exact=True).click()
+    assert remaining.value.suggested_filename == "Makefile"
+    first.get_by_text("未发起", exact=True).wait_for()
+    with page.expect_download() as retry:
+        first.get_by_text("补下载", exact=True).click()
+    assert retry.value.path().read_bytes() == b"hello"
     (root / "replace").touch()
-    page.get_by_text("src/changed.txt", exact=True).wait_for()
+    photo = page.locator("article").filter(has_text="src/changed.jpg")
+    photo.get_by_text("点按预览").wait_for()
+    assert not original
+    photo.locator("button.thumb").click()
+    photo.locator("dialog img").wait_for()
+    photo.get_by_text("关闭").click()
+    photo.locator("button.thumb img").wait_for()
     page.get_by_text("下载所选 · 0", exact=True).wait_for()
+    reads = []
+    page.on("response", lambda r: reads.append(r.status) if
+            "/download/" in r.url or r.url.endswith("/original") else None)
+    with page.expect_download() as result:
+        photo.locator("button.dl").click()
+    assert result.value.path().read_bytes() == b"new"
+    assert reads == [304], reads
+    page.get_by_label("docs/提示词.txt", exact=True).check()
+    page.get_by_label("src/changed.jpg", exact=True).check()
+    download_pair("changed.jpg", b"new")
+    assert reads == [304, 200, 304], reads
+    (root / "src/changed.jpg").write_bytes(b"upd")
+    with page.expect_download() as result:
+        photo.locator("button.dl").click()
+    assert result.value.path().read_bytes() == b"upd"
     (root / "disconnect").touch()
     page.get_by_text("连接已断开", exact=True).wait_for()
     page.get_by_label("6 位连接口令").wait_for()

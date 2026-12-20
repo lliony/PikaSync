@@ -483,10 +483,18 @@ async fn stream(
         _ => return Err(forbidden()),
     };
     let len = source.size;
-    let file = tokio::task::spawn_blocking(move || source.open())
-        .await
-        .map_err(bad)?
-        .map_err(bad)?;
+    let (file, modified) = tokio::task::spawn_blocking(move || {
+        let file = source.open()?;
+        let modified = file
+            .metadata()?
+            .modified()
+            .ok()
+            .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok());
+        Ok::<_, anyhow::Error>((file, modified))
+    })
+    .await
+    .map_err(bad)?
+    .map_err(bad)?;
     if cancel.is_cancelled() {
         return Err(forbidden());
     }
@@ -504,6 +512,21 @@ async fn stream(
                 )
             ),
         );
+    // 只有当前授权、共享快照和文件身份均通过校验后，才允许复用原图。
+    if kind == "original"
+        && !h.contains_key("range")
+        && let Some(modified) = modified
+    {
+        let tag = format!(r#"W/"{}-{}-{}""#, s.id, len, modified.as_nanos());
+        if h.get("if-none-match").is_some_and(|v| v == tag.as_str()) {
+            return Response::builder()
+                .status(StatusCode::NOT_MODIFIED)
+                .header("etag", tag)
+                .body(Body::empty())
+                .map_err(bad);
+        }
+        res = res.header("etag", tag);
+    }
     let mut count = len;
     if let Some(r) = h.get("range") {
         let err = || (StatusCode::RANGE_NOT_SATISFIABLE, "范围无效".into());
@@ -531,8 +554,11 @@ async fn stream(
             .header("content-range", format!("bytes {start}-{end}/{len}"));
     }
 
-    let body =
-        tokio_util::io::ReaderStream::new(f.take(count)).take_until(cancel.cancelled_owned());
+    let body = tokio_util::io::ReaderStream::with_capacity(
+        f.take(count),
+        count.clamp(1, 128 * 1024) as usize,
+    )
+    .take_until(cancel.cancelled_owned());
     res.header("content-length", count)
         .body(Body::from_stream(body))
         .map_err(bad)

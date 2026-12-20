@@ -120,6 +120,17 @@ progress {
   accent-color: #baf478;
   width: 100%;
 }
+.zip-choice button {
+  width: 100%;
+  margin-top: 8px;
+  border: 1px solid #596264;
+  font-weight: 600;
+}
+.zip-choice small {
+  display: block;
+  margin-top: 6px;
+  color: #f2ca86;
+}
 .grid {
   columns: 2;
   column-gap: 12px;
@@ -137,7 +148,21 @@ article button.thumb {
   padding: 0;
   overflow: hidden;
 }
+.badge small {
+  display: block;
+  font-weight: 400;
+  letter-spacing: normal;
+}
+.size span {
+  margin-left: 6px;
+  white-space: nowrap;
+  color: #f2ca86;
+}
+.size .missed {
+  color: #ff918b;
+}
 article button.dl {
+  min-height: 44px;
   padding: 8px 12px;
   margin-top: 6px;
   font-size: 14px;

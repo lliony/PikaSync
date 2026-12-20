@@ -10,6 +10,25 @@ pub struct Peer {
 pub fn fingerprint(cert: &[u8]) -> String {
     format!("{:x}", Sha256::digest(cert))[..12].to_uppercase()
 }
+
+fn remote_ip(ip: Ipv4Addr, bound: Ipv4Addr, local: &[Ipv4Addr]) -> bool {
+    ip.is_private() && ip != bound && !local.contains(&ip)
+}
+
+#[test]
+fn nearby_excludes_bound_and_other_local_interfaces() {
+    let bound = Ipv4Addr::new(192, 168, 1, 10);
+    let wifi = Ipv4Addr::new(10, 0, 0, 8);
+    assert!(!remote_ip(bound, bound, &[]));
+    assert!(!remote_ip(wifi, bound, &[bound, wifi]));
+    assert!(remote_ip(
+        Ipv4Addr::new(192, 168, 1, 11),
+        bound,
+        &[bound, wifi]
+    ));
+    assert!(!remote_ip(Ipv4Addr::LOCALHOST, bound, &[]));
+}
+
 pub fn discover(core: &Shared, address: &str) -> Result<ServiceDaemon> {
     let addr: SocketAddrV4 = address.parse()?;
     let d = ServiceDaemon::new()?;
@@ -30,10 +49,15 @@ pub fn discover(core: &Shared, address: &str) -> Result<ServiceDaemon> {
     std::thread::spawn(move || {
         while let Ok(event) = rx.recv() {
             let Some(c) = weak.upgrade() else { break };
-            let mut peers = c.peers.lock().unwrap();
             match event {
                 ServiceEvent::ServiceResolved(i) if i.get_fullname() != own => {
-                    if let Some(ip) = i.get_addresses_v4().into_iter().find(|a| a.is_private())
+                    let local = addresses();
+                    let mut peers = c.peers.lock().unwrap();
+                    peers.remove(i.get_fullname());
+                    if let Some(ip) = i
+                        .get_addresses_v4()
+                        .into_iter()
+                        .find(|a| remote_ip(*a, *addr.ip(), &local))
                         && i.get_port() != 0
                     {
                         let address = format!("{ip}:{}", i.get_port());
@@ -43,7 +67,7 @@ pub fn discover(core: &Shared, address: &str) -> Result<ServiceDaemon> {
                     }
                 }
                 ServiceEvent::ServiceRemoved(_, name) => {
-                    peers.remove(&name);
+                    c.peers.lock().unwrap().remove(&name);
                 }
                 _ => {}
             }
