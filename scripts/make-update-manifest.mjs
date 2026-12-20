@@ -58,7 +58,8 @@ function extractNotes(ver) {
     ?.split('\n')
     .slice(1)
     .join('\n')
-    .trim();
+    .trim()
+    .replace(/\r\n/g, '\n');
 }
 
 function resolveArtifact(platformKey) {
@@ -76,8 +77,10 @@ function resolveArtifact(platformKey) {
   }
   if (platformKey === 'windows-x86_64') {
     const nsisDir = path.join(bundleDir, 'nsis');
-    const found = fs.readdirSync(nsisDir).find((name) => name.endsWith('-setup.exe'));
-    if (!found) throw new Error(`未在 ${nsisDir} 找到 NSIS 安装包`);
+    const found = `${product}_${version}_x64-setup.exe`;
+    if (!fs.existsSync(path.join(nsisDir, found))) {
+      throw new Error(`未在 ${nsisDir} 找到版本 ${version} 的 NSIS 安装包 ${found}`);
+    }
     return {
       artifact: path.join(nsisDir, found),
       assetName: found,

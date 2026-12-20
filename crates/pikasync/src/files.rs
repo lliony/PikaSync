@@ -35,7 +35,9 @@ pub fn root(path: &Path) -> Result<PathBuf> {
             continue;
         }
         #[cfg(windows)]
-        if p.components().count() == 1 && !p.has_root() {
+        if p.components().count() == 1
+            && (matches!(component, std::path::Component::Prefix(_)) || !p.has_root())
+        {
             continue;
         }
         let m = p.symlink_metadata()?;

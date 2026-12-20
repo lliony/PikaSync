@@ -166,6 +166,7 @@ fn directory(root: &Path, name: &str) -> Result<PathBuf> {
     let dir = root.join(name);
     #[cfg(unix)]
     let private = name == ".pika-parts";
+    #[cfg_attr(not(unix), allow(unused_mut))]
     let mut builder = fs::DirBuilder::new();
     #[cfg(unix)]
     if private {
