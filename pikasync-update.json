@@ -1,15 +1,15 @@
 {
-  "version": "0.1.1",
-  "notes": "### 新增功能\n\n- 启用在线自动更新：配置 minisign 签名公钥并开启更新产物签名构建。\n- 启动时与后台定时检查更新，默认仅检查并在有新版本时提示，支持手动下载与安装。\n\n### 修复与优化\n\n- 未配置签名时界面保持只读，签名配置完成后可自动下载并安装更新。",
-  "pub_date": "2026-12-19T13:02:38.292Z",
+  "version": "0.1.2",
+  "notes": "### 新增功能\n\n- 内核 crate 更名为 pikasync，桌面端预设与 mDNS 服务同步改为 pikasync 命名。\n\n### 修复与优化\n\n- 修复建批扫描与大文件完成校验超过 600 秒被误判过期的问题。\n- 修复并发重复完成请求返回错误的问题，完成接口保持幂等。\n- 手机共享列表在内容变化时同步更新。",
+  "pub_date": "2026-12-20T07:26:13.428Z",
   "platforms": {
     "darwin-aarch64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUcWFJSEpsUEs0aEpTMlVGQ3NsMEhpbWV2TzdDRUo4U3dzVDd2ME9UdGUrVDRDeGRrTk1TSG5abGFGT1pDTE8rUUEwZVFjVnVyakJkSWVoaVc1SWxudklWSnYyMGJjUHdzPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3Njg1MzU1CWZpbGU6UGlrYVN5bmMuYXBwLnRhci5negl2ZXJzaW9uOjAuMS4xCm9xRnRXZUk0SWs4dkdsZWZQY1d1UFJvMHRkK2FVZVExaHRNLy9weXR0RHpIN295bFc0aklvK3lBcmV6WGpiOXU2RkttSHJrSzYyS20yVWJlcUI1Y0FBPT0K",
-      "url": "https://gitee.com/llliony/pika-sync/releases/download/v0.1.1/PikaSync.app.tar.gz"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUcWFJSEpsUEs0aERmL0V2dHVaeTBtRGgwOVFSd0loU3BrMS92VVErV3kvYU5iN3BjM294aFNBTDJmUDY0RGhaWU9TSXB0TEVwc2dhM1JheDZZbG41by9lRGNqRGtQNkFFPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3NzUxNTE0CWZpbGU6UGlrYVN5bmMuYXBwLnRhci5negl2ZXJzaW9uOjAuMS4yCllBc0pWSDlRYVpUWnMzM2tpNHl6VytSQkx1VHM4eUcvTHV3MTBVcGlOSTE1K0pwUi91dUVhS2lCSExRM1ErZzlsWmZOUXRSeG1aWUdXWHFkY1ZLZEJBPT0K",
+      "url": "https://gitee.com/llliony/pika-sync/releases/download/v0.1.2/PikaSync.app.tar.gz"
     },
     "darwin-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUcWFJSEpsUEs0aFByVWlEZGNvbDc5ek1Nb1B5YjhGcEV1S3lzRnp0TXBISUk3Tkdya1lNQmZVMi9YNzlQUEtWZHhVWGdZMUIya2szb0NjeU40bURwaFI5RHJsWjIzcUFvPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3Njg4MzEwCWZpbGU6UGlrYVN5bmMuYXBwLnRhci5negl2ZXJzaW9uOjAuMS4xCk1hbHFEK29peVIxZFJlQWVkNEpBOFFkVW5ybjV1ZFJzcStMc200YnRyVzd5WEhDL211U0lUSDZQaUF0Z29raDdQTGoxU3J4NHRFNE1wMVp4Q0xQRUFBPT0K",
-      "url": "https://gitee.com/llliony/pika-sync/releases/download/v0.1.1/PikaSync-x64.app.tar.gz"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUcWFJSEpsUEs0aEl4SU5iY1FWNWhrNWxjZ0FHRkNrMDlLRngyRkx0ZnA4M09IVmh4U1ZlTm5xUnF1elZWZWxQWFZOV0lMN1NTKzJGQkVYRzdOVFJPTFBqTUVLWldwcUE0PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3NzUxNTY0CWZpbGU6UGlrYVN5bmMuYXBwLnRhci5negl2ZXJzaW9uOjAuMS4yCml2cFdEZzdYWThRYzdEUjJ4bzBzL3BydElBbHBHTTFOcWpOQUhLUEh5ekwyZ0JIS3o5SjFldTFScjRKeXVMMUNUQUpPRVV0dys2aGtkcmdoNEtoM0JnPT0K",
+      "url": "https://gitee.com/llliony/pika-sync/releases/download/v0.1.2/PikaSync-x64.app.tar.gz"
     }
   }
 }

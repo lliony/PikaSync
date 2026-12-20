@@ -10,6 +10,16 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '0.1.2',
+    date: '2026-12-20',
+    added: ['内核 crate 更名为 pikasync，桌面端预设与 mDNS 服务同步改为 pikasync 命名。'],
+    fixed: [
+      '修复建批扫描与大文件完成校验超过 600 秒被误判过期的问题。',
+      '修复并发重复完成请求返回错误的问题，完成接口保持幂等。',
+      '手机共享列表在内容变化时同步更新。',
+    ],
+  },
+  {
     version: '0.1.1',
     date: '2026-12-19',
     added: [
