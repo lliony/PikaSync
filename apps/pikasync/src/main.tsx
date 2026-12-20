@@ -2,6 +2,11 @@ import { render } from 'preact';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { api, listenForDrops, type Destination, type Service, type State } from './api';
 import { Files, type Actions, type Run } from './files';
+import {
+  formatFingerprint,
+  isValidFingerprint,
+  normalizeFingerprint,
+} from './fingerprint';
 import { Icon } from './icons';
 import { UpdateModals, VersionButton, useUpdater, type UpdaterController } from './update-ui';
 import './style.css';
@@ -135,13 +140,13 @@ function Computer({ state, run, busy, hover }: Panel & { hover: Destination | nu
   const [fingerprint, setFingerprint] = useState('');
   const s = state.service;
   const peers = s?.peer_list || [];
-  const valid = !!s && !!address.trim() && /^[a-f0-9]{12}$/i.test(fingerprint) && state.counts.computer > 0;
+  const valid = !!s && !!address.trim() && isValidFingerprint(fingerprint) && state.counts.computer > 0;
   const handoff = !!s?.code;
   return <section class="computer" data-zone="computer">
     <h2><Icon name="computer" size={21}/>电脑直连 <small class="badge"><Icon name="lock" size={13}/>TLS 加密</small></h2>
     <div class="local">
       <div>本机地址 <Copy value={s?.address || ''} label="本机地址"/></div>
-      <div>本机指纹 <Copy value={s?.fingerprint || ''} label="本机指纹"/></div>
+      <div>本机指纹 <Copy value={s ? formatFingerprint(s.fingerprint) : ''} label="本机指纹"/></div>
     </div>
     <div class="peers">
       <span>附近电脑</span>
@@ -154,13 +159,13 @@ function Computer({ state, run, busy, hover }: Panel & { hover: Destination | nu
     <div class="target">
       <label>目标地址<input autoCapitalize="off" spellcheck={false} placeholder="192.168.1.9:53317"
         value={address} onInput={e => setAddress(e.currentTarget.value)}/></label>
-      <label>对方指纹<input autoCapitalize="characters" spellcheck={false} placeholder="对方屏幕上的 12 位指纹"
-        value={fingerprint} onInput={e => setFingerprint(e.currentTarget.value.trim().toUpperCase())}/></label>
+      <label>对方指纹<input autoCapitalize="characters" spellcheck={false} placeholder="ABCD-EF12-3456"
+        value={formatFingerprint(fingerprint)} onInput={e => setFingerprint(normalizeFingerprint(e.currentTarget.value))}/></label>
     </div>
     <Files area="computer" list={state.lists.computer} hover={hover} run={run} busy={busy}/>
     {handoff && <p class="notice">一次只能连接一台设备。发送前会断开与 <bdi>{s.name}</bdi> 的连接。</p>}
     <button class="primary send" disabled={!valid || !!busy || s?.sending}
-      onClick={() => run(() => api.send(address.trim(), fingerprint, s?.code || undefined))}>
+      onClick={() => run(() => api.send(address.trim(), normalizeFingerprint(fingerprint), s?.code || undefined))}>
       <Icon name="send"/>{s?.sending ? '正在发送…' : handoff ? '断开当前连接并发送' : '发送待发文件到该电脑'}
     </button>
   </section>;
