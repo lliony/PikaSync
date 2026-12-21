@@ -260,3 +260,10 @@ p {
     max-width: 640px;
   }
 }
+.pages {
+  margin-top: 16px;
+  align-items: center;
+}
+.progress-row progress {
+  min-width: 0;
+}

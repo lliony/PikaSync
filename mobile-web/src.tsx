@@ -1,8 +1,9 @@
+/// <reference types="vite/client" />
 import { render } from 'preact';
-import { useEffect, useState, useRef } from 'preact/hooks';
+import { useEffect, useState, useRef, useMemo } from 'preact/hooks';
 import { sha256 } from '@noble/hashes/sha2.js';
 import { bytesToHex } from '@noble/hashes/utils.js';
-import { zipSync } from 'fflate';
+import ArchiveWorker from './archive?worker&inline';
 import './style.css';
 
 const block = 4194304,
@@ -35,7 +36,19 @@ class HttpError extends Error {
 }
 
 type Preview = { blob: Blob; tag: string };
-const originals = new Map<string, Preview>();
+const originals = new Map<string, Preview & { clear: () => void }>();
+function cachePreview(id: string, blob: Blob, tag: string, clear: () => void) {
+  originals.delete(id);
+  originals.set(id, { blob, tag, clear });
+  let total = 0;
+  for (const entry of originals.values()) total += entry.blob.size;
+  for (const [key, entry] of originals) {
+    if (total <= 48 * MiB) break;
+    originals.delete(key);
+    total -= entry.blob.size;
+    entry.clear();
+  }
+}
 
 async function request(
   path: string,
@@ -53,6 +66,7 @@ async function request(
         ? AbortSignal.any([signal, AbortSignal.timeout(180000)])
         : signal,
     headers: {
+      ...(path === '/shares/current' ? { 'X-Share-Snapshot': '1' } : {}),
       ...(token ? { Authorization: 'Bearer ' + token } : {}),
       ...(cached ? { 'If-None-Match': cached.tag } : {}),
       ...(key ? { 'X-Batch-Key': key } : {}),
@@ -87,6 +101,11 @@ type Access = Info & {
   count: number;
   shares_version: number;
 };
+function sharesChanged(before: Access, after: Access) {
+  return !after.approved || !after.download || before.count !== after.count ||
+    before.shares_version !== after.shares_version;
+}
+
 type Plan = {
   id: string;
   done: boolean;
@@ -130,7 +149,7 @@ function Photo({ item, report, onDemand }: {
             if (controller.signal.aborted) return;
             const tag = r.headers.get('etag');
             if (!item.thumb && tag && blob.size === item.size)
-              originals.set(item.id, { blob, tag });
+              cachePreview(item.id, blob, tag, () => setSrc(''));
             setSrc(URL.createObjectURL(blob));
           })
           .catch((e) => {
@@ -157,7 +176,8 @@ function Photo({ item, report, onDemand }: {
       return;
     }
     dialog.current?.showModal();
-    if (!image || (!item.thumb && src)) return;
+    if (!image) return;
+    if (!item.thumb && src) return;
     const controller = new AbortController();
     preview.current = controller;
     try {
@@ -167,7 +187,7 @@ function Photo({ item, report, onDemand }: {
       if (item.thumb) setFull(URL.createObjectURL(blob));
       else {
         const tag = response.headers.get('etag');
-        if (tag && blob.size === item.size) originals.set(item.id, { blob, tag });
+        if (tag && blob.size === item.size) cachePreview(item.id, blob, tag, () => setSrc(''));
         setSrc(URL.createObjectURL(blob));
       }
     } catch (e) {
@@ -261,14 +281,48 @@ function releaseSave(url: string) {
 
 function holdSave(url: string, size: number) {
   pendingSaves.set(url, size);
-  let total = 0;
-  for (const bytes of pendingSaves.values()) total += bytes;
-  for (const [old, bytes] of pendingSaves) {
-    if (total <= 96 * MiB || old === url) break;
-    releaseSave(old);
-    total -= bytes;
+  setTimeout(() => releaseSave(url), saveLifetime);
+}
+
+const saveLifetime = 5 * 60_000;
+const pageSize = 48;
+const smallLimit = 16 * MiB;
+
+async function readOriginal(item: Item, signal: AbortSignal) {
+  const response = await request(
+    resource(item), 'GET', undefined, signal, undefined, originals.get(item.id),
+  );
+  if (Number(response.headers.get('content-length')) !== item.size)
+    throw Error('文件大小已变化，请重新共享');
+  const blob = await response.blob();
+  signal.throwIfAborted();
+  if (blob.size !== item.size) throw Error('文件不完整，请重新下载');
+  return blob;
+}
+
+// 最多并行读取三个文件，按选择顺序交给浏览器或打包线程。
+async function receive(
+  group: Item[], signal: AbortSignal, inPage: boolean,
+  consume: (item: Item, index: number, result: PromiseSettledResult<Blob | null>) => Promise<void>,
+) {
+  const pending: Promise<PromiseSettledResult<Blob | null>>[] = [];
+  let next = 0;
+  for (const [i, item] of group.entries()) {
+    signal.throwIfAborted();
+    while (next < group.length && pending.length < 3) {
+      const file = group[next++];
+      const reading = inPage || file.size <= smallLimit
+        ? readOriginal(file, signal)
+        : Promise.resolve(null);
+      pending.push(reading.then(
+        value => ({ status: 'fulfilled' as const, value }),
+        reason => ({ status: 'rejected' as const, reason }),
+      ));
+    }
+    const result = await pending.shift()!;
+    signal.throwIfAborted();
+    await consume(item, i, result);
   }
-  setTimeout(() => releaseSave(url), 60000);
 }
 
 function App() {
@@ -285,18 +339,22 @@ function App() {
     [failed, setFailed] = useState(false),
     [progress, setProgress] = useState(0);
   const abort = useRef<AbortController | null>(null);
-  const [requests, setRequests] = useState<Record<string, '待核对' | '未发起'>>({});
+  const activeDownload = useRef<AbortController | null>(null);
+  const requests = useRef<Record<string, '待核对' | '未发起'>>({});
+  const [page, setPage] = useState(0);
+  const [resume, setResume] = useState<() => void>();
   const [saved, setSaved] = useState<{ url: string; name: string }>();
   useEffect(() => {
     if (!saved) return;
-    const timer = setTimeout(() => setSaved(undefined), 60000);
+    const timer = setTimeout(() => setSaved(undefined), saveLifetime);
     return () => clearTimeout(timer);
   }, [saved]);
   useEffect(() => setSaved(undefined), [items, send]);
-  const selectedIds = new Set(selected);
-  const chosen = items.filter((item) => selectedIds.has(item.id));
+  const selectedIds = useMemo(() => new Set(selected), [selected]);
+  const chosen = useMemo(() => items.filter(item => selectedIds.has(item.id)), [items, selectedIds]);
+  const chosenSize = useMemo(() => chosen.reduce((sum, item) => sum + item.size, 0), [chosen]);
   const multiple = chosen.length > 1;
-  const zipTooLarge = chosen.reduce((sum, item) => sum + item.size, 0) > zipLimit;
+  const zipTooLarge = chosenSize > zipLimit;
   const listing = useRef<AbortController | null>(null);
   const statusId = useRef(0);
   const any = (access || info)?.policy === 'any';
@@ -316,11 +374,13 @@ function App() {
       if (controller.signal.aborted) return false;
       const ids = new Set(list.map((s) => s.id));
       select((old) => old.filter((id) => ids.has(id)));
-      setRequests((old) => Object.fromEntries(
-        Object.entries(old).filter(([id]) => ids.has(id)),
-      ));
+      requests.current = Object.fromEntries(
+        Object.entries(requests.current).filter(([id]) => ids.has(id)),
+      );
       setItems(list);
+      setPage(0);
     } catch (e) {
+      if (controller.signal.aborted && listing.current === controller) msg('获取共享列表超时，正在重试');
       if (!controller.signal.aborted)
         msg(
           e instanceof HttpError && e.status === 403
@@ -360,16 +420,24 @@ function App() {
     setPlan(undefined);
     setFiles([]);
     setItems([]);
-    setRequests({});
+    requests.current = {};
     select([]);
     setBusy(false);
     setFailed(false);
     msg('连接已断开');
   }
 
-  async function run(action: (signal: AbortSignal) => Promise<void>) {
+  function stopDownload() {
+    const controller = activeDownload.current;
+    if (!controller || controller.signal.aborted) return;
+    controller.abort();
+    msg('共享已变更，本次接收已停止');
+  }
+
+  async function run(action: (signal: AbortSignal) => Promise<void>, kind?: 'download') {
     const controller = new AbortController();
     abort.current = controller;
+    if (kind === 'download') activeDownload.current = controller;
     setBusy(true);
     setFailed(false);
     setProgress(0);
@@ -384,6 +452,7 @@ function App() {
         controller.abort();
       }
     } finally {
+      if (activeDownload.current === controller) activeDownload.current = null;
       await lock?.release().catch(() => {});
       if (controller === abort.current) {
         abort.current = null;
@@ -445,18 +514,17 @@ function App() {
           undefined,
           pending.signal,
         );
-        if (id !== statusId.current || !state.approved) return;
+        if (id !== statusId.current) return;
+        const changed = previous?.download && sharesChanged(previous, state);
+        if (changed) stopDownload();
+        if (!state.approved) return;
         if (!previous) {
           tab(state.upload);
           msg('已连接');
         }
         setAccess(state);
         if (state.download) {
-          if (
-            !previous?.download ||
-            previous.count !== state.count ||
-            previous.shares_version !== state.shares_version
-          ) {
+          if (!previous?.download || changed) {
             if (!(await refresh())) return;
           }
         } else if (previous?.download) {
@@ -660,15 +728,42 @@ function App() {
     });
   }
 
-  async function downloadPath(item: Item, signal: AbortSignal) {
-    const tag = await json(
-      '/shares/current/ticket/' + item.id,
-      'POST',
-      undefined,
-      signal,
-    );
+  async function waitForSpace(size: number, signal: AbortSignal) {
+    let total = 0;
+    for (const bytes of pendingSaves.values()) total += bytes;
+    if (total + size <= 192 * MiB && pendingSaves.size < 256) return;
+    msg('请先核对已下载的文件。继续后将释放之前的保存链接。');
+    await new Promise<void>((resolve, reject) => {
+      const cancel = () => reject(signal.reason);
+      signal.addEventListener('abort', cancel, { once: true });
+      setResume(() => () => {
+        signal.removeEventListener('abort', cancel);
+        resolve();
+      });
+    }).finally(() => setResume(undefined));
     signal.throwIfAborted();
-    return '/download/' + tag;
+    for (const url of pendingSaves.keys()) releaseSave(url);
+    // 暂停时预读的文件可能已经撤回，不能只依赖定时轮询。
+    await confirmShares(signal);
+  }
+
+  async function confirmShares(signal: AbortSignal) {
+    let state: Access;
+    try {
+      state = await json('/status', 'GET', undefined, signal);
+    } catch (error) {
+      signal.throwIfAborted();
+      if (error instanceof HttpError && error.status === 403) disconnect();
+      throw Error('无法核对共享状态，本次接收已停止，请重试');
+    }
+    signal.throwIfAborted();
+    if (!access || sharesChanged(access, state)) {
+      listing.current?.abort();
+      setItems([]);
+      select([]);
+      stopDownload();
+      signal.throwIfAborted();
+    }
   }
 
   async function downloadZip() {
@@ -676,101 +771,110 @@ function App() {
     await run(async (signal) => {
       setSaved(undefined);
       const names = zipNames(chosen);
-      const data: Record<string, Uint8Array> = Object.create(null);
+      await waitForSpace(chosenSize, signal);
+      msg('正在接收并打包…');
+      let worker: Worker | undefined;
       try {
-        for (const [i, item] of chosen.entries()) {
-          msg(`正在接收 ${i + 1} / ${chosen.length} · ${item.name}`);
-          const path = await downloadPath(item, signal);
-          const response = await request(
-            path, 'GET', undefined, signal, undefined, originals.get(item.id),
-          );
-          if (Number(response.headers.get('content-length')) !== item.size)
-            throw Error('文件大小已变化');
-          const bytes = new Uint8Array(await response.arrayBuffer());
+        await receive(chosen, signal, true, async (item, i, result) => {
+          if (result.status === 'rejected') throw result.reason;
+          const file = result.value;
           signal.throwIfAborted();
-          if (bytes.length !== item.size) throw Error('文件不完整');
-          data[names[i]] = bytes;
+          const last = i + 1 === chosen.length;
+          const blob = await new Promise<Blob | null>((resolve, reject) => {
+            const cancel = () => reject(signal.reason);
+            signal.addEventListener('abort', cancel, { once: true });
+            worker ??= new ArchiveWorker();
+            worker.onerror = () => reject(Error('生成 ZIP 失败'));
+            worker.onmessage = e => {
+              signal.removeEventListener('abort', cancel);
+              if (e.data === 'error') reject(Error('生成 ZIP 失败'));
+              else resolve(e.data);
+            };
+            worker.postMessage({ name: names[i], file, last });
+          });
+          signal.throwIfAborted();
           setProgress((i + 1) / chosen.length);
-        }
-        msg('正在生成 ZIP…');
-        await sleep(0);
-        signal.throwIfAborted();
-        const blob = new Blob([zipSync(data, { level: 0 }).slice().buffer], {
-          type: 'application/zip',
+          if (last && blob) {
+            await confirmShares(signal);
+            signal.throwIfAborted();
+            const name = any ? 'PikaSync.zip' : 'PikaFolio.zip';
+            setSaved({ url: save(blob, name), name });
+            msg('已请求下载 ZIP，请在下载目录核对并解压');
+          } else msg('已打包 ' + (i + 1) + ' / ' + chosen.length + ' · ' + item.name);
         });
-        const name = any ? 'PikaSync.zip' : 'PikaFolio.zip';
-        setSaved({ url: save(blob, name), name });
-        msg('已请求下载 ZIP，请在下载目录核对并解压');
       } catch (e) {
         signal.throwIfAborted();
         if (e instanceof HttpError && e.status === 403) void refresh();
-        throw Error('打包失败，请重试或减少选择。原文件不会自动逐个下载。');
+        throw Error('打包失败，请重试或减少选择。' + errorText(e));
+      } finally {
+        worker?.terminate();
       }
-    });
+    }, 'download');
   }
 
-  async function downloadOne(item: Item, signal: AbortSignal, single = false) {
-    const path = await downloadPath(item, signal);
-    const name = item.name.split('/').pop()!;
-    // 手机下载器可能再次请求一次性链接。小文件在页面内取完，保存时无需重用链接。
-    if (item.size <= 16 * MiB) {
+  async function downloadLarge(item: Item, signal: AbortSignal) {
+    for (;;) {
+      signal.throwIfAborted();
       try {
-        const response = await request(
-          path, 'GET', undefined, signal, undefined, originals.get(item.id),
-        );
-        const blob = await response.blob();
+        const tag = await json('/shares/current/ticket/' + item.id, 'POST', undefined, signal);
         signal.throwIfAborted();
-        if (blob.size !== item.size) throw Error('文件不完整，请重新下载');
-        const url = save(blob, name);
-        if (single) setSaved({ url, name });
+        const a = document.createElement('a');
+        a.href = '/api/v1/download/' + tag;
+        a.download = item.name.split('/').pop()!;
+        a.click();
         return;
       } catch (e) {
-        if (e instanceof HttpError && e.status === 403)
-          throw Error('下载链接已失效，请重新下载');
-        if (e instanceof TypeError) throw Error('下载中断，请检查网络后重试');
-        throw e;
+        if (!(e instanceof HttpError && e.status === 429)) throw e;
+        msg('请确认浏览器中等待下载的文件，稍后自动继续');
+        await sleep(1000);
       }
     }
-    const a = document.createElement('a');
-    a.href = '/api/v1' + path;
-    a.download = name;
-    a.click();
   }
 
   function download(group: Item[]) {
     void run(async (signal) => {
       setSaved(undefined);
       const single = group.length === 1;
-      setRequests((old) => {
-        const next = { ...old };
-        for (const item of group) delete next[item.id];
-        return next;
-      });
+      const retry = single && !!requests.current[group[0].id];
+      // 新请求有结果后再更新状态，取消时仍可沿用原来的补下载方式。
       let missed = 0;
-      for (const [i, item] of group.entries()) {
-        signal.throwIfAborted();
-        msg(`正在请求 ${i + 1} / ${group.length} · ${item.name}`);
+      msg('正在接收 · ' + group[0].name);
+      let lastError = '';
+      // 部分下载器会重复 GET，补下载时在可控大小内直接使用已授权的网页请求。
+      const retryInPage = retry && group[0].size <= zipLimit;
+      await receive(group, signal, retryInPage, async (item, i, result) => {
+        // 恢复时校验的是整批共享，校验失败不能降级为单个文件漏下。
+        if (result.status === 'fulfilled' && result.value) {
+          await waitForSpace(result.value.size, signal);
+          signal.throwIfAborted();
+        }
         try {
-          await downloadOne(item, signal, single);
-          setRequests((old) => ({ ...old, [item.id]: '待核对' }));
+          if (result.status === 'rejected') throw result.reason;
+          if (result.value) {
+            const blob = result.value;
+            const name = item.name.split('/').pop()!;
+            const url = save(blob, name);
+            if (single) setSaved({ url, name });
+          } else await downloadLarge(item, signal);
+          requests.current[item.id] = '待核对';
         } catch (e) {
           signal.throwIfAborted();
-          setRequests((old) => ({ ...old, [item.id]: '未发起' }));
+          requests.current[item.id] = '未发起';
           if (single || (e instanceof HttpError && e.status === 403)) throw e;
+          lastError = errorText(e);
           missed++;
         }
-        if (i + 1 < group.length) {
-          setProgress((i + 1) / group.length);
-          await sleep(150);
-        }
-      }
+        setProgress((i + 1) / group.length);
+        if (i + 1 < group.length)
+          msg(`正在接收 ${i + 2} / ${group.length} · ${group[i + 1].name}`);
+      });
       if (missed) {
         setFailed(true);
-        msg(`${missed} 个下载未发起，请点“补下载”。其余文件请在浏览器中核对`);
+        msg(`${missed} 个下载未发起，请点“补下载”。其余文件请在浏览器中核对。${lastError}`);
       } else {
         msg(`已请求下载 ${group.length} 个文件，请在浏览器中核对`);
       }
-    });
+    }, 'download');
   }
 
   return (
@@ -795,7 +899,8 @@ function App() {
         )}
         {busy && access && (
           <div class="progress-row">
-            <progress value={progress} />
+            {!resume && <progress value={progress} />}
+            {resume && <button onClick={resume}>已核对，继续</button>}
             <button
               onClick={() => {
                 if (send) clear();
@@ -982,8 +1087,16 @@ function App() {
                   )}
                 </div>
               )}
+              {items.length > pageSize && (
+                <nav class="pages" aria-label="共享文件分页">
+                  <button disabled={page === 0} onClick={() => setPage(page - 1)}>上一页</button>
+                  <small>{page + 1} / {Math.ceil(items.length / pageSize)} 页</small>
+                  <button disabled={(page + 1) * pageSize >= items.length}
+                    onClick={() => setPage(page + 1)}>下一页</button>
+                </nav>
+              )}
               <div class="grid">
-                {items.map((item) => (
+                {items.slice(page * pageSize, (page + 1) * pageSize).map((item) => (
                   <article key={item.id}>
                     <Photo item={item} report={report} onDemand={any} />
                     <label>
@@ -1002,9 +1115,9 @@ function App() {
                     </label>
                     <small class="size">
                       {sizeText(item.size)}
-                      {requests[item.id] && (
-                        <span class={requests[item.id] === '未发起' ? 'missed' : ''}>
-                          {requests[item.id]}
+                      {requests.current[item.id] && (
+                        <span class={requests.current[item.id] === '未发起' ? 'missed' : ''}>
+                          {requests.current[item.id]}
                         </span>
                       )}
                     </small>
@@ -1013,7 +1126,7 @@ function App() {
                       disabled={busy}
                       onClick={() => download([item])}
                     >
-                      {requests[item.id] ? '补下载' : '下载'}
+                      {requests.current[item.id] ? '补下载' : '下载'}
                     </button>
                   </article>
                 ))}

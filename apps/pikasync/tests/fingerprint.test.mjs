@@ -15,9 +15,10 @@ describe('fingerprint 显示与输入规整', () => {
     assert.equal(formatFingerprint('A1'), 'A1');
   });
 
-  it('输入时忽略空格、短横线与大小写并限制 12 位', () => {
+  it('输入时忽略空格、短横线与大小写，拒绝超长输入', () => {
     assert.equal(normalizeFingerprint(' a1b2 c3d4-e5f6 '), 'A1B2C3D4E5F6');
-    assert.equal(normalizeFingerprint('A1B2-C3D4-E5F6-FFFF'), 'A1B2C3D4E5F6');
+    assert.equal(isValidFingerprint('A1B2-C3D4-E5F6-FFFF'), false);
+    assert.equal(isValidFingerprint('123456789ABCxyz'), false);
   });
 
   it('校验 12 位十六进制', () => {

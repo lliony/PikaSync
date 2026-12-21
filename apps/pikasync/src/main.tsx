@@ -162,6 +162,8 @@ function Computer({ state, run, busy, hover }: Panel & { hover: Destination | nu
       <label>对方指纹<input autoCapitalize="characters" spellcheck={false} placeholder="ABCD-EF12-3456"
         value={formatFingerprint(fingerprint)} onInput={e => setFingerprint(normalizeFingerprint(e.currentTarget.value))}/></label>
     </div>
+    {fingerprint && !/^[A-F0-9]{1,12}$/.test(fingerprint) &&
+      <p class="notice" role="alert">对方指纹应为 12 位，仅限 0–9 和 A–F。</p>}
     <Files area="computer" list={state.lists.computer} hover={hover} run={run} busy={busy}/>
     {handoff && <p class="notice">一次只能连接一台设备。发送前会断开与 <bdi>{s.name}</bdi> 的连接。</p>}
     <button class="primary send" disabled={!valid || !!busy || s?.sending}

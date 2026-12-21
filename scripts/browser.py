@@ -92,11 +92,10 @@ def any_file(page):
         route.continue_()
 
     def stub_download(route):
-        if len(tickets) < 3:
-            return route.continue_()
         route.fulfill(status=200, headers={"content-type": "application/octet-stream"}, body=b"ok")
 
     page.route("**/api/v1/shares/current/ticket/*", count_ticket)
+    page.route("**/ticket/*", lambda route: route.fulfill(status=429), times=1)
     page.route("**/api/v1/download/*", stub_download)
     page.get_by_role("button", name="全选", exact=True).click()
     pack = page.get_by_role("button", name="打包下载 ZIP")
@@ -104,19 +103,20 @@ def any_file(page):
     assert pack.is_disabled()
     page.get_by_text("请减少选择或逐个下载", exact=False).wait_for()
     page.get_by_text("逐个下载 · 3", exact=True).click()
+    page.get_by_text("稍后自动继续", exact=False).wait_for()
     page.get_by_text("已请求下载 3 个文件，请在浏览器中核对").wait_for()
-    assert len(tickets) == 3 and not original
+    assert len(tickets) == 1 and len(original) == 2
     page.unroute("**/api/v1/shares/current/ticket/*", count_ticket)
     page.unroute("**/api/v1/download/*", stub_download)
     page.get_by_role("button", name="取消全选", exact=True).click()
     first = page.locator("article").filter(has_text="docs/提示词.txt")
-    page.route("**/ticket/*", lambda route: route.fulfill(status=403), times=1)
+    page.route("**/files/*/original", lambda route: route.fulfill(status=403), times=1)
     first.locator("button.dl").click()
     page.get_by_text("文件列表已更新").wait_for()
     assert page.evaluate("!!sessionStorage.token")
-    page.route("**/api/v1/download/*", lambda route: route.fulfill(status=403), times=1)
+    page.route("**/files/*/original", lambda route: route.fulfill(status=400, body="源文件不可用或已更改"), times=1)
     first.locator("button.dl").click()
-    page.get_by_text("下载链接已失效，请重新下载").wait_for()
+    page.get_by_text("源文件不可用或已更改").wait_for()
     with page.expect_download() as result:
         first.locator("button.dl").click()
     assert result.value.path().read_bytes() == b"hello"
@@ -148,7 +148,7 @@ def any_file(page):
         assert [d.path().read_bytes() for d in downloads] == [b"hello", second_bytes]
 
     page.get_by_text("浏览器可能逐个要求确认", exact=False).wait_for()
-    page.route("**/api/v1/download/*", lambda r: r.fulfill(status=503), times=1)
+    page.route("**/files/*/original", lambda r: r.fulfill(status=503), times=1)
     pack.click()
     page.get_by_text("打包失败，请重试", exact=False).wait_for()
     assert not downloads
@@ -186,7 +186,7 @@ def any_file(page):
     with page.expect_download() as retry:
         first.get_by_text("补下载", exact=True).click()
     assert retry.value.path().read_bytes() == b"hello" and len(downloads) == 1
-    page.route("**/api/v1/download/*", lambda route: route.fulfill(status=503), times=1)
+    page.route("**/files/*/original", lambda route: route.fulfill(status=503), times=1)
     with page.expect_download() as remaining:
         page.get_by_text("逐个下载 · 2", exact=True).click()
     assert remaining.value.suggested_filename == "Makefile"
@@ -194,6 +194,7 @@ def any_file(page):
     with page.expect_download() as retry:
         first.get_by_text("补下载", exact=True).click()
     assert retry.value.path().read_bytes() == b"hello"
+    original.clear()
     (root / "replace").touch()
     photo = page.locator("article").filter(has_text="src/changed.jpg")
     photo.get_by_text("点按预览").wait_for()
@@ -213,7 +214,7 @@ def any_file(page):
     page.get_by_label("docs/提示词.txt", exact=True).check()
     page.get_by_label("src/changed.jpg", exact=True).check()
     download_pair("changed.jpg", b"new")
-    assert reads == [304, 200, 304], reads
+    assert reads[0] == 304 and sorted(reads[1:]) == [200, 304], reads
     (root / "src/changed.jpg").write_bytes(b"upd")
     with page.expect_download() as result:
         photo.locator("button.dl").click()
@@ -225,6 +226,121 @@ def any_file(page):
     assert page.locator("article").count() == 0
 
 
+def batch_limits(page):
+    # 模拟浏览器暂缓所有保存请求，不在本机创建数百个下载。
+    page.add_init_script("""
+        sessionStorage.token = 'test';
+        const mode = sessionStorage.scenario;
+        const large = mode === 'retry';
+        const count = large ? 1 : mode === 'zip' ? 2 : mode === 'withdraw' ? 259 : 257;
+        window.saves = [];
+        window.originals = 0;
+        window.tickets = 0;
+        window.readSave = fetch.bind(window);
+        HTMLAnchorElement.prototype.click = function() { saves.push(this.href); };
+        window.fetch = async (path, init) => {
+            if (window.checkFailure && path.endsWith('/status')) {
+                if (window.checkFailure === 'offline') throw new TypeError('连接中断');
+                return new Response('服务暂不可用', {status:503});
+            }
+            const length = window.withdrawn ? 0 : count;
+            if (path.endsWith('/current')) return Response.json(Array.from({length},
+                (_, i) => ({name:i+'.txt', id:'k'+i, size:large ? 17<<20 : 1, thumb:false})));
+            if (path.includes('/ticket/')) return Response.json(String(++tickets));
+            if (path.endsWith('/original')) {
+                originals++;
+                if (mode === 'zip' && originals === count) window.replaced = true;
+                if (!large) return new Response('a', {headers:{'content-length':'1'}});
+                if (originals === 1) return new Promise((_, reject) =>
+                    init.signal.addEventListener('abort', () => reject(init.signal.reason), {once:true}));
+                return new Response(new Uint8Array(17<<20), {headers:{'content-length':String(17<<20)}});
+            }
+            return Response.json({policy:'any', approved:true, download:true, count:length,
+                shares_version:window.withdrawn || window.replaced ? 2 : 1});
+        };
+    """)
+    page.set_viewport_size({"width": 320, "height": 760})
+    page.reload()
+    page.get_by_text("全选", exact=True).click()
+    assert page.locator("article").count() == 48
+    page.get_by_text("下一页", exact=True).click()
+    page.get_by_text("2 / 6 页").wait_for()
+    page.get_by_text("逐个下载 · 257").click()
+    page.get_by_text("已核对，继续").wait_for()
+    assert page.evaluate("saves.length") == 256
+    assert page.evaluate("readSave(saves[0]).then(r => r.text())") == "a"
+    page.get_by_text("已核对，继续").click()
+    page.get_by_text("已请求下载 257 个文件", exact=False).wait_for()
+    assert page.evaluate("saves.length") == 257
+    withdrawn_batch(page, immediate=False)
+    withdrawn_batch(page, immediate=True)
+    for failure in ('offline', '503'):
+        failed_resume(page, failure)
+    replaced_zip(page)
+    cancelled_retry(page)
+
+
+def withdrawn_batch(page, immediate):
+    page.evaluate("sessionStorage.scenario = 'withdraw'")
+    page.reload()
+    page.get_by_text("全选", exact=True).click()
+    page.get_by_text("逐个下载 · 259").click()
+    resume = page.get_by_text("已核对，继续")
+    resume.wait_for()
+    assert page.evaluate("[originals, saves.length]") == [259, 256]
+    if immediate:
+        # 在同一事件里撤回并继续，确保不依赖两秒一次的轮询。
+        resume.evaluate("button => { window.withdrawn = true; button.click(); }")
+    else:
+        page.evaluate("window.withdrawn = true")
+        page.get_by_text("等待电脑共享文件").wait_for()
+    page.get_by_text("共享已变更，本次接收已停止").wait_for()
+    page.get_by_text("取消", exact=True).wait_for(state="detached")
+    assert page.evaluate("saves.length") == 256
+    assert not resume.is_visible()
+    assert page.locator("article").count() == 0
+
+
+def failed_resume(page, failure):
+    page.evaluate("sessionStorage.scenario = 'withdraw'")
+    page.reload()
+    page.get_by_text("全选", exact=True).click()
+    page.get_by_text("逐个下载 · 259").click()
+    resume = page.get_by_text("已核对，继续")
+    resume.wait_for()
+    assert page.evaluate("[originals, saves.length]") == [259, 256]
+    resume.evaluate("(button, failure) => { window.checkFailure = failure; button.click(); }", failure)
+    page.get_by_text("取消", exact=True).wait_for(state="detached")
+    assert page.evaluate("saves.length") == 256
+    page.get_by_text("无法核对共享状态，本次接收已停止，请重试").wait_for()
+
+
+def replaced_zip(page):
+    # 共享数量不变，仅版本变化，打包完成也不能发起旧 ZIP 的保存。
+    page.evaluate("sessionStorage.scenario = 'zip'")
+    page.reload()
+    page.get_by_text("全选", exact=True).click()
+    page.get_by_text("打包下载 ZIP", exact=True).click()
+    page.get_by_text("共享已变更，本次接收已停止").wait_for()
+    assert page.evaluate("[originals, saves.length]") == [2, 0]
+
+
+def cancelled_retry(page):
+    page.evaluate("sessionStorage.scenario = 'retry'")
+    page.reload()
+    page.locator("button.dl").click()
+    retry = page.get_by_text("补下载", exact=True)
+    retry.click()
+    page.wait_for_function("originals === 1")
+    page.get_by_text("取消", exact=True).click()
+    page.wait_for_function("!document.querySelector('button.dl').disabled")
+    assert retry.is_visible()
+    page.get_by_text("待核对", exact=True).wait_for()
+    retry.click()
+    page.get_by_text("再次保存", exact=True).wait_for()
+    assert page.evaluate("[tickets, originals, saves.length, saves[1].startsWith('blob:')]") == [1, 2, 2, True]
+
+
 with sync_playwright() as pw:
     browser = pw.chromium.launch(channel="chrome", headless=True)
     page = browser.new_page(viewport={"width": 390, "height": 844})
@@ -233,6 +349,7 @@ with sync_playwright() as pw:
     page.goto(os.environ["TEST_URL"])
     if os.environ.get("TEST_PIN"):
         any_file(page)
+        batch_limits(page)
         browser.close()
         raise SystemExit(0)
     photo = {"name": "sample.jpg", "mimeType": "image/jpeg",

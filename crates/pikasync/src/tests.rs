@@ -1101,6 +1101,14 @@ async fn streams_tickets_and_snapshot_revocation() {
         )
     };
     let tag = issue().await.unwrap().0;
+    let url = format!("{}/download/{tag}", api(&s));
+    let probe = c.head(&url).send().await.unwrap();
+    assert_eq!(probe.status(), 200);
+    assert_eq!(probe.headers()["content-length"], "5");
+    for _ in 1..32 {
+        let _ = issue().await.unwrap();
+    }
+    assert_eq!(issue().await.unwrap_err().0, StatusCode::TOO_MANY_REQUESTS);
     assert!(
         download(State(tls), HeaderMap::new(), Path(tag.clone()))
             .await
@@ -1487,4 +1495,37 @@ async fn slow_verification_is_not_expired_and_complete_is_idempotent() {
     assert_eq!(second.status(), 200);
     assert_eq!(first.text().await.unwrap(), second.text().await.unwrap());
     assert_eq!(fs::read(dir.path().join("Makefile")).unwrap(), b"data");
+}
+
+#[tokio::test]
+async fn missing_file_does_not_block_other_shares() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let missing = share(root, "missing", b"gone");
+    let s = drop_service(root, vec![missing.clone(), share(root, "ok", b"ok")]).await;
+    let c = http_client();
+    let token = connect(&s, &c).await;
+    fs::remove_file(missing.path).unwrap();
+    let url = format!("{}/shares/current", api(&s));
+    let list = || c.get(&url).bearer_auth(&token);
+    let live: Value = list().send().await.unwrap().json().await.unwrap();
+    assert_eq!(live[0]["name"], "ok");
+    let snapshot: Value = list()
+        .header("x-share-snapshot", "1")
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    for (index, status) in [(0, 400), (1, 200)] {
+        let key = snapshot[index]["id"].as_str().unwrap();
+        let res = c
+            .get(format!("{url}/files/{key}/original"))
+            .bearer_auth(&token)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(res.status(), status);
+    }
 }

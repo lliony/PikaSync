@@ -1,11 +1,8 @@
-const LENGTH = 12;
-
-/** 去掉空格、短横线并转为大写，最多保留 12 位十六进制字符。 */
+/** 去掉空格、短横线并转为大写，保留超长输入供校验。 */
 export function normalizeFingerprint(raw: string): string {
   return raw
     .replace(/[\s-]/g, '')
-    .toUpperCase()
-    .slice(0, LENGTH);
+    .toUpperCase();
 }
 
 /** 展示为 ABCD-EF12-3456 的分组形式，输入过程中也按 4 位分组。 */

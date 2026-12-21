@@ -46,6 +46,8 @@ jobs:
           - os: windows-latest
             bundles: nsis,msi
     runs-on: ${{ matrix.os }}
+    env:
+      HAS_UPDATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' }}
     defaults:
       run:
         working-directory: apps/pikasync
@@ -57,19 +59,20 @@ jobs:
           cache: npm
           cache-dependency-path: apps/pikasync/package-lock.json
       - run: npm ci
+      - run: npm test
       - run: npm run build
       - run: rustup component add rustfmt clippy
       - run: cargo fmt --manifest-path src-tauri/Cargo.toml --check
       - run: cargo clippy --manifest-path src-tauri/Cargo.toml --locked --all-targets -- -D warnings
       - run: cargo test --manifest-path src-tauri/Cargo.toml --locked
       - name: Build with update signing
-        if: secrets.TAURI_SIGNING_PRIVATE_KEY != ''
+        if: env.HAS_UPDATE_KEY == 'true'
         run: npm run tauri -- build --bundles "${{ matrix.bundles }}"
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
       - name: Build without update signing
-        if: secrets.TAURI_SIGNING_PRIVATE_KEY == ''
+        if: env.HAS_UPDATE_KEY != 'true'
         run: npm run tauri -- build --bundles "${{ matrix.bundles }}" --config '{"bundle":{"createUpdaterArtifacts":false}}'
       - name: Preserve macOS bundle permissions
         if: runner.os == 'macOS'

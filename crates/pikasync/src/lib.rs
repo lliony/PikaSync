@@ -395,7 +395,15 @@ async fn listing(State(w): State<Web>, h: HeaderMap) -> Api<Json<Value>> {
             if token.is_cancelled() {
                 return Err(forbidden());
             }
-            let size = s.source.current_size().map_err(bad)?;
+            // 网页首屏使用发布时大小，读取时仍逐项校验文件身份和长度。
+            let size = if h.contains_key("x-share-snapshot") {
+                s.source.size
+            } else {
+                let Ok(size) = s.source.current_size() else {
+                    continue;
+                };
+                size
+            };
             items.push(json!({"id":s.id,"name":s.name,"thumb":s.thumb.is_some(),"size":size}));
         }
         Ok(Json(Value::Array(items)))
@@ -414,7 +422,13 @@ async fn ticket(
     let version = p.shares_version;
     p.tickets
         .retain(|_, t| t.version == version && t.created.elapsed().as_secs() < 60);
-    if p.tickets.len() >= 32 || !p.shares.iter().any(|s| s.id == key) {
+    if p.tickets.len() >= 32 {
+        return Err((
+            StatusCode::TOO_MANY_REQUESTS,
+            "请先确认浏览器中等待下载的文件".into(),
+        ));
+    }
+    if !p.shares.iter().any(|s| s.id == key) {
         return Err(forbidden());
     }
     let tag = id();
@@ -438,7 +452,21 @@ fn lookup(p: &Pair, key: &str) -> Api<(Published, CancellationToken)> {
     Ok((s.clone(), p.shares_cancel.clone()))
 }
 
-async fn download(State(w): State<Web>, h: HeaderMap, Path(tag): Path<String>) -> Api<Response> {
+async fn download(state: State<Web>, h: HeaderMap, tag: Path<String>) -> Api<Response> {
+    ticket_stream(state, h, tag, true).await
+}
+
+// 下载器可能先探测大小，只有实际 GET 才消耗一次性票据。
+async fn probe(state: State<Web>, h: HeaderMap, tag: Path<String>) -> Api<Response> {
+    ticket_stream(state, h, tag, false).await
+}
+
+async fn ticket_stream(
+    State(w): State<Web>,
+    h: HeaderMap,
+    Path(tag): Path<String>,
+    consume: bool,
+) -> Api<Response> {
     let (s, cancel) = {
         let mut p = w.core.lock();
         let t = p.tickets.get(&tag).ok_or_else(forbidden)?;
@@ -453,7 +481,9 @@ async fn download(State(w): State<Web>, h: HeaderMap, Path(tag): Path<String>) -
             return Err(forbidden());
         }
         let result = lookup(&p, &t.key)?;
-        p.tickets.remove(&tag);
+        if consume {
+            p.tickets.remove(&tag);
+        }
         result
     };
     stream(s, cancel, h, "original".into()).await
@@ -494,7 +524,12 @@ async fn stream(
     })
     .await
     .map_err(bad)?
-    .map_err(bad)?;
+    .map_err(|_| {
+        (
+            StatusCode::BAD_REQUEST,
+            "源文件不可用或已更改，请在电脑上重新共享".into(),
+        )
+    })?;
     if cancel.is_cancelled() {
         return Err(forbidden());
     }
@@ -595,7 +630,7 @@ fn router(core: Shared, secure: bool) -> Router {
         .route("/shares/current", get(listing))
         .route("/shares/current/files/{key}/{kind}", get(file))
         .route("/shares/current/ticket/{key}", post(ticket))
-        .route("/download/{tag}", get(download))
+        .route("/download/{tag}", get(download).head(probe))
         .route("/events", get(events));
     Router::new()
         .nest("/api/v1", api)

@@ -8,5 +8,5 @@
     "strict": true,
     "skipLibCheck": true
   },
-  "include": ["src.tsx"]
+  "include": ["src.tsx", "archive.ts"]
 }
