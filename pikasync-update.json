@@ -1,19 +1,19 @@
 {
-  "version": "0.1.2",
-  "notes": "### 新增功能\n\n- 内核 crate 更名为 pikasync，桌面端预设与 mDNS 服务同步改为 pikasync 命名。\n\n### 修复与优化\n\n- 修复建批扫描与大文件完成校验超过 600 秒被误判过期的问题。\n- 修复并发重复完成请求返回错误的问题，完成接口保持幂等。\n- 手机共享列表在内容变化时同步更新。\n- 修复 Windows 接收目录校验失败，导致文件传输准备阶段返回 400 的问题。",
-  "pub_date": "2026-12-20T10:28:05.439Z",
+  "version": "0.1.3",
+  "notes": "### 新增功能\n\n- 手机多选文件后可选择下载一个 ZIP，默认仍逐个接收原文件。\n- 新增下载核对和补下载入口，提示浏览器可能逐个要求确认。\n\n### 修复与优化\n\n- 修复手机端下载尚未保存就提示传输成功的问题。\n- 优化批量接收的首次请求和文件预读，减少等待。\n- 修复共享清单变更导致下载权限异常的问题。撤销授权或替换共享后，停止旧任务。\n- 修复附近电脑列表显示本机的问题，改进直连指纹的粘贴和校验。",
+  "pub_date": "2026-12-21T17:50:24.455Z",
   "platforms": {
     "darwin-aarch64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUcWFJSEpsUEs0aEVzUUVyUEg5dlJxWnBTNVZyOEpSVFgxOGd4bjh4emV6bCs1c0FoQXRpaW1tSlVxM3p0R3JrM1Z1L3o1ejJpdldxMzh4Vmw0T1VXd205ZHY0akJLdnc4PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3NzUzOTMxCWZpbGU6UGlrYVN5bmMuYXBwLnRhci5negl2ZXJzaW9uOjAuMS4yCjY3ajBrdC9MR0dwMFhXdCsyNjJlLzMwZWxVYUJ4YXFIMjVFb2w2VGlzSm1WLzJoYUpYclMxNnA2REUrU3p5S3gzdDhhQnVGUkFtb09lbk11SHFQY0FnPT0K",
-      "url": "https://gitee.com/llliony/pika-sync/releases/download/v0.1.2/PikaSync.app.tar.gz"
+      "url": "https://gitee.com/llliony/pika-sync/releases/download/v0.1.3/PikaSync.app.tar.gz",
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUcWFJSEpsUEs0aE04WlhyeUZ5WXhoMlVKN3J6NE85S05QeWNnRHpJSE14UFkxaUhpK3hDRHpuL25Dd1BBYlZ0blVlamdObDNCbG0yY212S0Q3T0NvQno1Q1d5SThEZEE4PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3ODc1NDI0CWZpbGU6UGlrYVN5bmMuYXBwLnRhci5negl2ZXJzaW9uOjAuMS4zCnNrbE5GRlNTWTdJWlpCb3czdm93Sk0wU1NmSHBUUmhWbFY5UHFhaXVTNnVVaitXSk1PcjZYeHdkQStxWE81NC9lNU5CUzRicG1iR0VoWEZxSGRKaEJnPT0K"
     },
     "darwin-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUcWFJSEpsUEs0aEh5L1hINXV4YzR4R2VJK0lpWmtzaDY4M3hZZFNwU015aVRIS1M4K3pTWGw0clJtRlFZUEFNdk5sNWthZmpTNGZVbDlSTDRScTdXbGxaNkhBdXkxQ3d3PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3NzUzOTg5CWZpbGU6UGlrYVN5bmMuYXBwLnRhci5negl2ZXJzaW9uOjAuMS4yCnBLem9Lb3o1bVFsK0ExbEo1OS94Y3M0N2E4SnFjSEYraXc5Vm1pcHNJbGFPbzMrcE5sMDB1WVlBVWZGa2hoZ3dRdEJ3eHJGVHJWblU3SGgrYncvckJBPT0K",
-      "url": "https://gitee.com/llliony/pika-sync/releases/download/v0.1.2/PikaSync-x64.app.tar.gz"
+      "url": "https://gitee.com/llliony/pika-sync/releases/download/v0.1.3/PikaSync-x64.app.tar.gz",
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUcWFJSEpsUEs0aEN3TmthcDRhYVZPWHA2dE5FRnFqdlpHczVZd1JzUWNaR3pYMXR6SGcxMkRrTUpvY01VRVhSLzdRMzFWbnZ1alp1QlJEYnhEWVVZOWdjdVN2Q1phUncwPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3ODc1NDI0CWZpbGU6UGlrYVN5bmMuYXBwLnRhci5negl2ZXJzaW9uOjAuMS4zCkpVcmpucDZmV1ZhOHNJSDlTUldiYWowRDREQnI2UVFLVDNFdE45TkYxTG1FSjFINlovcnVDY1hsL2oyQWlNZEFaQmhUZmk1YzlTRXVLNC8xbzY0YkNRPT0K"
     },
     "windows-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUcWFJSEpsUEs0aEFLL1p4bGFBSUlUaE9reGc5NkpCLzFnMVZOM0lXVWxsQmFUNFR2N1lxeDY4dDlJUEFtNGx3eXFFSW5UM2Frc0ZoQThIa29IbG42cFZpbFRuaTc1VFFnPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3NzYyNDUwCWZpbGU6UGlrYVN5bmNfMC4xLjJfeDY0LXNldHVwLmV4ZQl2ZXJzaW9uOjAuMS4yCldsRnd2WWowSDM5UW9rMm1BOFZwc285NDBXWUZHbzBTTHg0REVaeTA0ZVI0cnZUVXF3NDk4RjA1RCtZakcrZjRSaE9NRXJpTUx1QTFOdENyUFU0L0JBPT0K",
-      "url": "https://gitee.com/llliony/pika-sync/releases/download/v0.1.2/PikaSync_0.1.2_x64-setup.exe"
+      "url": "https://gitee.com/llliony/pika-sync/releases/download/v0.1.3/PikaSync_0.1.3_x64-setup.exe",
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUcWFJSEpsUEs0aE1hK001UE5ybUJSUVV4ZXFrM0RPMG03UHY4Zng2WCt3TUNFQUJuMml0ODU2NVlBbHBwenlITDJOYmRqTDRWbDA1YzdCNVROOUxHWlJsWkxvUHBVRXdrPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3ODc1NDI0CWZpbGU6UGlrYVN5bmNfMC4xLjNfeDY0LXNldHVwLmV4ZQl2ZXJzaW9uOjAuMS4zCjFRTWZaNnhCWGdmd1k3bGpvUzNMUS8xcHRFQUJLQ1BJWDVkMmk0QTJYbHlqbkRSbGVCSmxJTjFpc2lFeWdvWUtOT1poTFRhR2krZGtJb1orYWlGYkNBPT0K"
     }
   }
 }
