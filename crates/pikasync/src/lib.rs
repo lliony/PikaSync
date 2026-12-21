@@ -380,7 +380,8 @@ async fn status(State(w): State<Web>, h: HeaderMap) -> Api<Json<Value>> {
     Ok(Json(
         json!({"approved":p.approved,"upload":p.upload,"download":p.download,
         "count":if p.download {p.shares.len()} else {0},
-        "policy":o.policy,"shares_version":p.shares_version,"device_name":o.device_name}),
+        "shares_version":if p.download {p.shares_version} else {0},
+        "policy":o.policy,"device_name":o.device_name}),
     ))
 }
 
@@ -818,13 +819,7 @@ impl Service {
         } else {
             self.core.record("所选文件已在待传列表中".into());
         }
-        if self.core.options.policy == FilePolicy::MediaOnly
-            && p.approved
-            && !p.secure
-            && !p.shares.is_empty()
-        {
-            p.download = true;
-        }
+        // 更新选片不能改变配对授权，新增下载权限需要重新配对确认。
         Ok(added)
     }
 
@@ -836,9 +831,6 @@ impl Service {
         p.tickets.clear();
         p.shares_version += 1;
         p.shares = shares;
-        if self.core.options.policy == FilePolicy::MediaOnly && p.approved && !p.secure {
-            p.download = !p.shares.is_empty();
-        }
         Ok(())
     }
 

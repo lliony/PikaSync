@@ -303,13 +303,56 @@ fn rejects_wrong_header_and_directory_link() {
 }
 
 #[tokio::test]
+async fn upload_only_phone_cannot_download_after_adding_or_replacing_shares() {
+    let dir = tempfile::tempdir().unwrap();
+    let photo = |name| share(dir.path(), name, b"\xff\xd8\xffphoto");
+    let s = Service::start(
+        Ipv4Addr::LOCALHOST,
+        Some(dir.path().into()),
+        dir.path().join("sync.db"),
+        vec![photo("private.jpg")],
+        |_| {},
+    )
+    .await
+    .unwrap();
+    let c = http_client();
+    let secret = s.core.lock().invite.secret.clone();
+    let pair: Value = c
+        .post(format!("{}/pair", api(&s)))
+        .json(&json!({"name":"phone","secret":secret}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    s.approve(pair["code"].as_str().unwrap(), true, false)
+        .unwrap();
+    let token = pair["token"].as_str().unwrap();
+    assert!(
+        s.approve(pair["code"].as_str().unwrap(), true, true)
+            .is_err()
+    );
+    assert_upload_only(&s, &c, token).await;
+    for (name, added) in [("private.jpg", 0), ("extra.jpg", 1)] {
+        assert_eq!(s.add_shares(vec![photo(name)]).unwrap(), added);
+        assert_upload_only(&s, &c, token).await;
+    }
+    s.set_shares(vec![photo("other.jpg")]).unwrap();
+    assert_upload_only(&s, &c, token).await;
+    s.set_shares(vec![]).unwrap();
+    s.add_shares(vec![photo("new.jpg")]).unwrap();
+    assert_upload_only(&s, &c, token).await;
+}
+
+#[tokio::test]
 async fn add_shares_after_phone_connected() {
     let dir = tempfile::tempdir().unwrap();
     let s = Service::start(
         Ipv4Addr::LOCALHOST,
         Some(dir.path().into()),
         dir.path().join("sync.db"),
-        vec![],
+        vec![share(dir.path(), "original.jpg", b"\xff\xd8\xffold")],
         |_| {},
     )
     .await
@@ -326,8 +369,23 @@ async fn add_shares_after_phone_connected() {
         .await
         .unwrap();
     let token = pair["token"].as_str().unwrap();
-    s.approve(pair["code"].as_str().unwrap(), true, false)
+    s.approve(pair["code"].as_str().unwrap(), true, true)
         .unwrap();
+    let key = s.core.lock().shares[0].id.clone();
+    let tag: String = c
+        .post(format!("{api}/shares/current/ticket/{key}"))
+        .bearer_auth(token)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let old_url = format!("{api}/download/{tag}");
+    assert_eq!(c.head(&old_url).send().await.unwrap().status(), 200);
+    s.set_shares(vec![]).unwrap();
     let st: Value = c
         .get(format!("{api}/status"))
         .bearer_auth(token)
@@ -337,7 +395,7 @@ async fn add_shares_after_phone_connected() {
         .json()
         .await
         .unwrap();
-    assert_eq!(st["download"], false);
+    assert_eq!(st["download"], true);
     assert_eq!(st["count"], 0);
 
     let p1 = dir.path().join("added-1.jpg");
@@ -370,6 +428,10 @@ async fn add_shares_after_phone_connected() {
         .unwrap(),
         1
     );
+    // 清单重新填充后，原来的下载授权仍有效，旧链接不能恢复。
+    for request in [c.head(&old_url), c.get(&old_url)] {
+        assert_eq!(request.send().await.unwrap().status(), 403);
+    }
     let st: Value = c
         .get(format!("{api}/status"))
         .bearer_auth(token)
@@ -1420,7 +1482,13 @@ async fn receiving_only_never_grants_any_file_download() {
         .unwrap();
     let token = pair["token"].as_str().unwrap();
     s.set_shares(vec![share(dir.path(), "a", b"one")]).unwrap();
+    assert_upload_only(&s, &c, token).await;
     s.add_shares(vec![share(dir.path(), "b", b"two")]).unwrap();
+    assert_upload_only(&s, &c, token).await;
+}
+
+async fn assert_upload_only(s: &Service, c: &Client, token: &str) {
+    let api = api(s);
     let status: Value = c
         .get(format!("{api}/status"))
         .bearer_auth(token)
@@ -1430,17 +1498,23 @@ async fn receiving_only_never_grants_any_file_download() {
         .json()
         .await
         .unwrap();
-    assert_eq!(status["count"], 0);
+    assert_eq!(status["upload"], true);
     assert_eq!(status["download"], false);
-    assert_eq!(
-        c.get(format!("{api}/shares/current"))
-            .bearer_auth(token)
-            .send()
-            .await
-            .unwrap()
-            .status(),
-        403
-    );
+    assert_eq!(status["count"], 0);
+    assert_eq!(status["shares_version"], 0);
+    let key = s.core.lock().shares.last().unwrap().id.clone();
+    let url = format!("{api}/shares/current");
+    for request in [
+        c.get(&url),
+        c.get(&url).header("x-share-snapshot", "1"),
+        c.get(format!("{url}/files/{key}/original")),
+        c.post(format!("{url}/ticket/{key}")),
+    ] {
+        assert_eq!(
+            request.bearer_auth(token).send().await.unwrap().status(),
+            403
+        );
+    }
 }
 
 #[tokio::test]
