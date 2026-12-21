@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
-    "test": "node --test tests/updater.test.mjs tests/fingerprint.test.mjs",
+    "test": "node --test tests/updater.test.mjs tests/fingerprint.test.mjs tests/release.test.mjs",
     "tauri": "tauri"
   },
   "dependencies": {

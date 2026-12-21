@@ -3107,6 +3107,7 @@ version = "0.1.2"
 dependencies = [
  "anyhow",
  "icu_normalizer",
+ "minisign-verify",
  "pikasync",
  "reqwest",
  "serde",

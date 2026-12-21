@@ -1,114 +1,66 @@
 #!/usr/bin/env node
-// 生成 PikaSync 本地更新候选清单（updates/pikasync-update.json）。
-// 仅在完成对应平台签名构建后运行；审核附件与其他平台条目后再更新根目录 pikasync-update.json。
 import fs from 'node:fs';
 import path from 'node:path';
+import { downloadAndSign } from './local-sign.mjs';
+import {
+  appVersion, checkArchitecture, collectArtifacts, promoteManifest, root,
+  validateManifest, verifyFiles, writeManifest,
+} from './release.mjs';
 
-const version = process.argv[2]?.trim().replace(/^v/i, '');
-const read = (file) => fs.readFileSync(file, 'utf8');
-const appDir = 'apps/pikasync';
-const config = JSON.parse(read(path.join(appDir, 'src-tauri/tauri.conf.json')));
-const pkg = JSON.parse(read(path.join(appDir, 'package.json')));
-const lock = JSON.parse(read(path.join(appDir, 'package-lock.json')));
-const cargoToml = read(path.join(appDir, 'src-tauri/Cargo.toml'));
-const cargoVersion = cargoToml.match(/^version = "([^"]+)"/m)?.[1];
+// 仅签名进程需要密码，避免 Git、GitHub CLI、tar 和 Cargo 继承签名凭据。
+const password = process.env.TAURI_SIGNING_PRIVATE_KEY_PASSWORD ?? '';
+delete process.env.TAURI_SIGNING_PRIVATE_KEY_PASSWORD;
+delete process.env.TAURI_SIGNING_PRIVATE_KEY;
+delete process.env.TAURI_SIGNING_PRIVATE_KEY_PATH;
 
-if (
-  !version ||
-  version !== config.version ||
-  version !== pkg.version ||
-  version !== lock.packages?.['']?.version ||
-  version !== cargoVersion
-) {
-  throw new Error('请输入与 apps/pikasync 各配置一致的版本号');
+const version = appVersion();
+const [arg, mode, run, ...extra] = process.argv.slice(2);
+const output = 'pikasync-update.json';
+const livePath = path.join(root, output);
+const updates = path.join(root, 'updates');
+if (arg?.replace(/^v/, '') !== version || extra.length ||
+    (mode !== undefined && (!['--sign', '--promote'].includes(mode) || !/^[1-9]\d*$/.test(run)))) {
+  throw Error('用法：node scripts/make-update-manifest.mjs <版本号> [--sign 或 --promote <运行编号>]');
+}
+const notes = fs.readFileSync(path.join(root, 'CHANGELOG.md'), 'utf8')
+  .split(/^## /m).find(s => s.startsWith(`v${version}（`) || s.startsWith(`v${version} `))
+  ?.split('\n').slice(1).join('\n').trim().replace(/\r\n/g, '\n');
+if (!notes) throw Error('缺少版本说明');
+
+const dest = run ? path.join(updates, 'run-' + run) : updates;
+const signing = mode === '--sign';
+if (signing) {
+  const live = JSON.parse(fs.readFileSync(livePath));
+  validateManifest(live, version, 'development');
+  if (live.version === version) throw Error('请先提升应用版本，不能重签已发布版本');
+  if (fs.existsSync(dest)) throw Error('该批次已有签名结果，请核对原目录');
+  fs.mkdirSync(updates, { recursive: true });
 }
 
-const product = config.productName;
-const target = process.argv[3]?.trim() || defaultTarget();
-const bundleDir = resolveBundleDir(target);
-const notes = process.argv[4] || extractNotes(version);
-if (!notes) {
-  throw new Error(`未在 CHANGELOG.md 中找到 v${version} 的版本说明`);
-}
-
-function defaultTarget() {
-  if (process.platform === 'darwin' && process.arch === 'arm64') return 'darwin-aarch64';
-  if (process.platform === 'darwin' && process.arch === 'x64') return 'darwin-x86_64';
-  if (process.platform === 'win32' && process.arch === 'x64') return 'windows-x86_64';
-  throw new Error(`暂不支持自动推断平台：${process.platform}-${process.arch}`);
-}
-
-function resolveBundleDir(platformKey) {
-  const override = process.env.PIKASYNC_BUNDLE_DIR?.trim();
-  if (override) return override;
-  if (platformKey === 'darwin-aarch64') return path.join(appDir, 'src-tauri/target/release/bundle');
-  if (platformKey === 'darwin-x86_64') {
-    const cross = path.join(appDir, 'src-tauri/target/x86_64-apple-darwin/release/bundle');
-    if (fs.existsSync(cross)) return cross;
-    return path.join(appDir, 'src-tauri/target/release/bundle');
+// 在独立临时目录完成整批签名和验签，失败时不留下半套候选文件。
+const dir = signing ? fs.mkdtempSync(path.join(updates, '.sign-')) : dest;
+try {
+  if (signing) downloadAndSign(dir, run, version, password);
+  const { files, platforms } = collectArtifacts(dir, version);
+  const manifest = { version, notes, pub_date: new Date().toISOString(), platforms };
+  validateManifest(manifest, version, 'release');
+  verifyFiles(files, version);
+  for (const [index, target] of Object.keys(platforms).entries()) {
+    checkArchitecture(target, files[index].file);
   }
-  if (platformKey === 'windows-x86_64') return path.join(appDir, 'src-tauri/target/release/bundle');
-  return path.join(appDir, 'src-tauri/target/release/bundle');
-}
-
-function extractNotes(ver) {
-  return read('CHANGELOG.md')
-    .split(/^## /m)
-    .find((section) => section.startsWith(`v${ver}（`) || section.startsWith(`v${ver} `))
-    ?.split('\n')
-    .slice(1)
-    .join('\n')
-    .trim()
-    .replace(/\r\n/g, '\n');
-}
-
-function resolveArtifact(platformKey) {
-  if (platformKey === 'darwin-aarch64') {
-    return {
-      artifact: path.join(bundleDir, 'macos', `${product}.app.tar.gz`),
-      assetName: `${product}.app.tar.gz`,
-    };
-  }
-  if (platformKey === 'darwin-x86_64') {
-    return {
-      artifact: path.join(bundleDir, 'macos', `${product}.app.tar.gz`),
-      assetName: `${product}-x64.app.tar.gz`,
-    };
-  }
-  if (platformKey === 'windows-x86_64') {
-    const nsisDir = path.join(bundleDir, 'nsis');
-    const found = `${product}_${version}_x64-setup.exe`;
-    if (!fs.existsSync(path.join(nsisDir, found))) {
-      throw new Error(`未在 ${nsisDir} 找到版本 ${version} 的 NSIS 安装包 ${found}`);
+  if (mode === '--promote') {
+    const candidate = JSON.parse(fs.readFileSync(path.join(dir, output)));
+    validateManifest(candidate, version, 'release');
+    if (JSON.stringify(candidate.platforms) !== JSON.stringify(platforms) || candidate.notes !== notes) {
+      throw Error('签名后附件或版本说明发生变化，请复核');
     }
-    return {
-      artifact: path.join(nsisDir, found),
-      assetName: found,
-    };
+    await promoteManifest(livePath, candidate, files);
+    console.log('已核验远端附件并更新本地根清单，未提交或推送。');
+  } else {
+    writeManifest(path.join(dir, output), manifest);
+    if (signing) fs.renameSync(dir, dest);
+    console.log(`三平台验签通过，候选清单位于 ${path.join(dest, output)}`);
   }
-  throw new Error(`不支持的平台标识：${platformKey}`);
+} finally {
+  if (signing && fs.existsSync(dir)) fs.rmSync(dir, { recursive: true });
 }
-
-const { artifact, assetName } = resolveArtifact(target);
-const signature = read(`${artifact}.sig`).trim();
-if (!signature || !fs.statSync(artifact).size) {
-  throw new Error(`更新包或签名为空：${artifact}`);
-}
-
-const baseUrl = `https://gitee.com/llliony/pika-sync/releases/download/v${version}`;
-const manifest = {
-  version,
-  notes,
-  pub_date: new Date().toISOString(),
-  platforms: {
-    [target]: {
-      signature,
-      url: `${baseUrl}/${assetName}`,
-    },
-  },
-};
-
-fs.mkdirSync('updates', { recursive: true });
-const outFile = 'updates/pikasync-update.json';
-fs.writeFileSync(outFile, `${JSON.stringify(manifest, null, 2)}\n`);
-console.log(`已生成本地候选清单 ${outFile}（平台 ${target}），未修改线上更新源。`);

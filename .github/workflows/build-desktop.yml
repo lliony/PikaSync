@@ -43,11 +43,19 @@ jobs:
         include:
           - os: macos-latest
             bundles: app,dmg
+            target: aarch64-apple-darwin
+            platform: darwin-aarch64
+          - os: macos-latest
+            bundles: app,dmg
+            target: x86_64-apple-darwin
+            platform: darwin-x86_64
           - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            platform: windows-x86_64
             bundles: nsis,msi
     runs-on: ${{ matrix.os }}
     env:
-      HAS_UPDATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' }}
+      BUNDLE: src-tauri/target/${{ matrix.target }}/release/bundle
     defaults:
       run:
         working-directory: apps/pikasync
@@ -58,6 +66,10 @@ jobs:
           node-version: 22
           cache: npm
           cache-dependency-path: apps/pikasync/package-lock.json
+      - name: Check release tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: node -e "if ('v' + require('./package.json').version !== process.env.GITHUB_REF_NAME) process.exit(1)"
+      - run: rustup target add ${{ matrix.target }}
       - run: npm ci
       - run: npm test
       - run: npm run build
@@ -65,25 +77,26 @@ jobs:
       - run: cargo fmt --manifest-path src-tauri/Cargo.toml --check
       - run: cargo clippy --manifest-path src-tauri/Cargo.toml --locked --all-targets -- -D warnings
       - run: cargo test --manifest-path src-tauri/Cargo.toml --locked
-      - name: Build with update signing
-        if: env.HAS_UPDATE_KEY == 'true'
-        run: npm run tauri -- build --bundles "${{ matrix.bundles }}"
-        env:
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-      - name: Build without update signing
-        if: env.HAS_UPDATE_KEY != 'true'
-        run: npm run tauri -- build --bundles "${{ matrix.bundles }}" --config '{"bundle":{"createUpdaterArtifacts":false}}'
+      - run: cargo test --manifest-path src-tauri/Cargo.toml --locked --example verify_update
+      - name: Build without updater key
+        run: npm run tauri -- build --target ${{ matrix.target }} --bundles "${{ matrix.bundles }}" --config '{"bundle":{"createUpdaterArtifacts":false}}'
+      - name: Prepare unsigned update
+        run: node ../../scripts/stage-updater.mjs ${{ matrix.platform }} "${{ env.BUNDLE }}"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: unsigned-${{ matrix.platform }}
+          if-no-files-found: error
+          path: updates/unsigned/${{ matrix.platform }}/
       - name: Preserve macOS bundle permissions
         if: runner.os == 'macOS'
-        working-directory: apps/pikasync/src-tauri/target/release/bundle
+        working-directory: apps/pikasync/${{ env.BUNDLE }}
         run: ditto -c -k --sequesterRsrc --keepParent macos/PikaSync.app PikaSync.app.zip
       - uses: actions/upload-artifact@v7
         with:
-          name: PikaSync-${{ runner.os }}-${{ runner.arch }}
+          name: PikaSync-${{ matrix.platform }}
           if-no-files-found: error
           path: |
-            apps/pikasync/src-tauri/target/release/bundle/PikaSync.app.zip
-            apps/pikasync/src-tauri/target/release/bundle/dmg/*.dmg
-            apps/pikasync/src-tauri/target/release/bundle/nsis/*.exe
-            apps/pikasync/src-tauri/target/release/bundle/msi/*.msi
+            apps/pikasync/${{ env.BUNDLE }}/PikaSync.app.zip
+            apps/pikasync/${{ env.BUNDLE }}/dmg/*.dmg
+            apps/pikasync/${{ env.BUNDLE }}/nsis/*.exe
+            apps/pikasync/${{ env.BUNDLE }}/msi/*.msi

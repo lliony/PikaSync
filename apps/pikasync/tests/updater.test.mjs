@@ -1,3 +1,4 @@
+import { appVersion, validateManifest } from '../../../scripts/release.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -87,32 +88,18 @@ describe('updater 错误分类与文案', () => {
 });
 
 describe('版本、日志与更新清单一致性', () => {
-  it('前后端配置、CHANGELOG 与 pikasync-update.json 保持一致', () => {
-    const pkg = readJson(path.join(appRoot, 'package.json'));
-    const lock = readJson(path.join(appRoot, 'package-lock.json'));
+  it('桌面配置与日志一致，线上清单允许滞后', () => {
     const tauri = readJson(path.join(appRoot, 'src-tauri/tauri.conf.json'));
-    const cargo = fs.readFileSync(path.join(appRoot, 'src-tauri/Cargo.toml'), 'utf8');
     const changelogMd = fs.readFileSync(path.join(repoRoot, 'CHANGELOG.md'), 'utf8');
     const manifest = readJson(path.join(repoRoot, 'pikasync-update.json'));
 
-    const version = pkg.version;
-    assert.equal(lock.packages[''].version, version);
-    assert.equal(tauri.version, version);
-    assert.equal(cargo.match(/^version = "([^"]+)"/m)?.[1], version);
+    const version = appVersion();
     assert.equal(CHANGELOG[0].version, version);
     assert.ok(changelogMd.includes(`## v${version}`));
-    assert.equal(manifest.version, version);
+    validateManifest(manifest, version, 'development');
     assert.equal(tauri.plugins.updater.requireSignedVersion, true);
     assert.deepEqual(tauri.plugins.updater.endpoints, [
       'https://gitee.com/llliony/pika-sync/raw/main/pikasync-update.json',
     ]);
-    for (const asset of Object.values(manifest.platforms)) {
-      assert.ok(
-        asset.url.startsWith(
-          `https://gitee.com/llliony/pika-sync/releases/download/v${manifest.version}/`,
-        ),
-      );
-      assert.ok(asset.signature.trim().length > 0);
-    }
   });
 });

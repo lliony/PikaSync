@@ -43,16 +43,14 @@ cargo build
 
 ## 版本与在线更新
 
-桌面端版本号在 `apps/pikasync/package.json`、`apps/pikasync/package-lock.json`、`apps/pikasync/src-tauri/Cargo.toml` 和 `apps/pikasync/src-tauri/tauri.conf.json` 保持一致；变更记录同时维护于根目录 `CHANGELOG.md` 与 `apps/pikasync/src/changelog.ts`。
+应用从 Gitee 主分支读取 [在线清单](pikasync-update.json)。准备新版本时保留上一版清单，等三个平台的附件都可下载后再更新。
 
-在线更新清单地址为 `https://gitee.com/llliony/pika-sync/raw/main/pikasync-update.json`。当前已配置 minisign 签名公钥并开启 `createUpdaterArtifacts`，应用启动后自动检查更新，发现新版本时提示下载并安装。发布新版本按以下顺序执行：
-
-1. 同步提升版本号：`apps/pikasync/package.json`、`apps/pikasync/package-lock.json`、`apps/pikasync/src-tauri/Cargo.toml`、`apps/pikasync/src-tauri/Cargo.lock`、`apps/pikasync/src-tauri/tauri.conf.json`，并更新 `CHANGELOG.md` 与 `apps/pikasync/src/changelog.ts`。
-2. 在 `apps/pikasync` 执行签名构建：`TAURI_SIGNING_PRIVATE_KEY="$HOME/.tauri/pikasync.key" npm run tauri -- build --bundles "app,dmg"`（私钥与密码仅存本机或 CI Secret，禁止入库）。
-3. 在仓库根目录运行 `node scripts/make-update-manifest.mjs <版本号>` 生成被忽略的 `updates/pikasync-update.json`。
-4. 在 Gitee 与 GitHub 创建对应版本的 Release，上传 `dmg` 与 `PikaSync.app.tar.gz` 附件，核验 URL 可访问后，将 `updates/pikasync-update.json` 同步到根目录 `pikasync-update.json` 并提交。
-
-GitHub 发布示例：`gh release create v<版本号> <dmg路径> --repo lliony/PikaSync --target main`。
+1. 同步提升 `apps/pikasync` 下的 `package.json`、`package-lock.json`、`src-tauri/Cargo.toml`、`src-tauri/Cargo.lock` 和 `src-tauri/tauri.conf.json` 版本，更新根目录 `CHANGELOG.md` 与 `apps/pikasync/src/changelog.ts`。在应用目录运行 `npm ci`、`npm test` 和 `npm run build`。
+2. 运行主分支的桌面工作流，或推送与版本一致的 `v<版本号>` 标签。CI 生成三份 `unsigned-<平台>` 更新包和对应的 `PikaSync-<平台>` 安装附件。CI 不需要更新私钥。平台代码签名和公证另行核验。
+3. 在已登录 GitHub CLI 的本机核对运行编号和当前提交。在仓库根目录执行 `node scripts/make-update-manifest.mjs <版本号> --sign <运行编号>`。命令从指定成功构建下载三个更新包，检查批次、提交、版本、SHA256 和 Mac 架构，再用 `~/.tauri/pikasync.key` 统一签名。对应的 `.pub` 必须与应用公钥一致。加密密钥可在本机通过 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` 提供密码。
+4. 三平台验签成功后，候选清单和更新包保存在 `updates/run-<运行编号>/`。失败时不会替换已有批次或根清单。签名步骤不会上传文件。
+5. 在 GitHub 与 Gitee 创建对应版本的 Release，从同一次构建取出两种架构的 DMG 和 Windows 安装包。上传本机验签过的更新包，ARM 保留 `PikaSync.app.tar.gz`，Intel 上传时改名为 `PikaSync-x64.app.tar.gz`，Windows 使用 `PikaSync_<版本号>_x64-setup.exe`。本地验签目录保留原文件名。
+6. 运行 `node scripts/make-update-manifest.mjs <版本号> --promote <运行编号>`。脚本重新验签，逐字节比对 Gitee 下载内容，全部通过才替换本地根清单。检查差异，重跑桌面测试后提交、推送清单，再用上一版客户端验证升级。
 
 ## 内核与网页验证
 

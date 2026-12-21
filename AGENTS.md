@@ -24,4 +24,4 @@
 ## 验证入口
 
 - 传输或权限改动在根目录执行 `cargo test -- --include-ignored`，检查[回环与内核用例](crates/pikasync/src/tests.rs)、[设备发现](crates/pikasync/src/peer.rs)及[浏览器场景](scripts/browser.py)。缺少环境时明确列出未验证项。网页改动还要确认重新构建与嵌入产物一致，新增 Worker 等构建源文件须随改动交付。
-- 桌面输入、发现或发布改动在 `apps/pikasync` 执行 `npm test`，覆盖[指纹](apps/pikasync/tests/fingerprint.test.mjs)和[版本与更新清单](apps/pikasync/tests/updater.test.mjs)。修改[构建工作流](.github/workflows/build-desktop.yml)时保留有密钥与无密钥两条构建路径，签名密钥仅传给签名步骤。本地签名通过不能代替更新签名或平台验证。
+- 桌面输入、发现或发布改动在 `apps/pikasync` 执行 `npm test`，覆盖[指纹](apps/pikasync/tests/fingerprint.test.mjs)和[版本与更新清单](apps/pikasync/tests/updater.test.mjs)。修改[构建工作流](.github/workflows/build-desktop.yml)时覆盖[发布回归测试](apps/pikasync/tests/release.test.mjs)。CI 只生成三平台待签名更新包，不读取正式更新密钥。本机核对构建来源、批次、版本和文件后统一签名，密钥仅传给签名步骤。验签和远端附件核对均通过后才能更新根清单。平台代码签名、公证和实际升级须分别验证。
