@@ -10,7 +10,11 @@ import {
   resolveUpdateChangelogText,
   shouldShowWhatsNew,
 } from '../src/changelog.ts';
-import { classifyUpdateError, formatUpdateError } from '../src/updater.ts';
+import {
+  classifyUpdateError,
+  formatUpdateError,
+  shouldRelaunchAfterInstall,
+} from '../src/updater.ts';
 
 const appRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const repoRoot = path.resolve(appRoot, '../..');
@@ -84,6 +88,22 @@ describe('updater 错误分类与文案', () => {
       formatUpdateError('network offline'),
       '无法连接更新服务，请检查网络后重试。',
     );
+  });
+});
+
+describe('updater 平台重启行为', () => {
+  it('Windows 交给安装器重启，其他平台由应用重启', () => {
+    assert.equal(
+      shouldRelaunchAfterInstall(
+        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+      ),
+      false,
+    );
+    assert.equal(
+      shouldRelaunchAfterInstall('Mozilla/5.0 (Macintosh; Intel Mac OS X 13_0)'),
+      true,
+    );
+    assert.equal(shouldRelaunchAfterInstall('Mozilla/5.0 (X11; Linux x86_64)'), true);
   });
 });
 

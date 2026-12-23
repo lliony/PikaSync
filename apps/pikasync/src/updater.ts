@@ -90,6 +90,15 @@ export interface UpdateCheckResult {
   update?: Update;
 }
 
+/**
+ * Windows updater 在启动安装器后会退出当前进程，并由安装器负责重启应用。
+ * macOS 和 Linux 需要应用显式调用 relaunch。
+ */
+export function shouldRelaunchAfterInstall(userAgent?: string): boolean {
+  const agent = userAgent ?? (globalThis.navigator?.userAgent ?? '');
+  return !/windows nt/i.test(agent);
+}
+
 export async function checkForUpdate(): Promise<UpdateCheckResult> {
   const update = await check();
   if (update) {
@@ -126,7 +135,7 @@ export async function downloadUpdate(
 
 export async function installAndRelaunch(update: Update): Promise<void> {
   await update.install();
-  await relaunch();
+  if (shouldRelaunchAfterInstall()) await relaunch();
 }
 
 export async function downloadAndInstall(
@@ -148,5 +157,5 @@ export async function downloadAndInstall(
       onProgress?.(done, done);
     }
   });
-  await relaunch();
+  if (shouldRelaunchAfterInstall()) await relaunch();
 }
